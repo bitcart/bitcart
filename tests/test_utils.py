@@ -309,7 +309,7 @@ async def check_modify_notify(
 @pytest.mark.anyio
 async def test_send_notification(client: TestClient, token: str, mocker: pytest_mock.MockerFixture, app: FastAPI) -> None:
     notification_manager = await app.state.dishka_container.get(NotificationManager)
-    mocker.patch("apprise.plugins.matrix.NotifyMatrix.send", return_value=True)
+    mocker.patch("apprise.plugins.pushover.NotifyPushover.send", return_value=True)
     notification = await create_notification(client, token, data={"user_id": 5})
     notification_id = notification["id"]
     data = await create_store(client, token, custom_store_attrs={"notifications": [notification_id]})
@@ -325,16 +325,16 @@ async def test_send_notification(client: TestClient, token: str, mocker: pytest_
     assert resp.json()["data"] == notification["data"]
     resp2 = await client.patch(
         f"/notifications/{notification_id}",
-        json={"provider": "Matrix"},
+        json={"provider": "Pushover"},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp2.status_code == 200
-    assert resp2.json()["provider"] == "Matrix"
+    assert resp2.json()["provider"] == "Pushover"
     assert resp2.json()["data"] == {}
     result = await notification_manager.notify(store, "Text")
     assert result.has_providers
     assert not result.ok
-    base_data = {"host": "matrix.org"}
+    base_data = {"user_key": "u" * 30, "token": "t" * 30}
     assert (
         await client.patch(
             f"/notifications/{notification_id}",
@@ -347,8 +347,8 @@ async def test_send_notification(client: TestClient, token: str, mocker: pytest_
     await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "verify", "test", bool)
     await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "verify", "true", bool)
     await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "verify", True, bool)
-    await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "port", "5", int)
-    await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "port", "test", int)
+    await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "topic", "5", int)
+    await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "topic", "test", int)
     await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "rto", "5.5", int)
     await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "rto", "test", int)
 
