@@ -23,6 +23,12 @@ if TYPE_CHECKING:
     from httpx import Response
 
 
+async def get_totp_key(client: AsyncClient, token: str) -> str:
+    resp = await client.get("/users/2fa/totp/setup", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["key"]
+
+
 def make_client(app: FastAPI) -> AsyncClient:
     client_ip = f"test-{utils.common.unique_id()}"
     return AsyncClient(transport=ASGIWebSocketTransport(app=app, client=(client_ip, 123)), base_url="http://testserver")

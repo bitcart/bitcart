@@ -144,6 +144,7 @@ class User(RecordModel):
     is_verified: Mapped[bool] = mapped_column(Boolean(), default=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean(), default=True)
     totp_key: Mapped[str] = mapped_column(Text)
+    last_totp_step: Mapped[int | None] = mapped_column(Integer)
     tfa_enabled: Mapped[bool] = mapped_column(Boolean(), default=False)
     recovery_codes: Mapped[list[str]] = mapped_column(MutableList.as_mutable(ARRAY(Text)), default=list)
     fido2_devices: Mapped[list[dict[str, Any]]] = mapped_column(MutableList.as_mutable(ARRAY(JSONB())), default=list)
@@ -153,6 +154,10 @@ class User(RecordModel):
         MutableModel(UserPreferences),
         default=UserPreferences,
     )
+
+    @property
+    def has_second_factor(self) -> bool:
+        return self.tfa_enabled or bool(self.fido2_devices)
 
     @property
     def totp_url(self) -> str:

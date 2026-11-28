@@ -340,7 +340,9 @@ async def test_unconfirmed_payment_times_out(
     await asyncio.sleep(5)  # the worker's startup check must not see this invoice, see #497
     invoice = (
         await client.post(
-            "/invoices", json={"price": INVOICE_AMOUNT, "currency": "BTC", "store_id": store_id, "expiration": 1}
+            "/invoices",
+            json={"price": INVOICE_AMOUNT, "currency": "BTC", "store_id": store_id, "expiration": 1},
+            headers={"Authorization": f"Bearer {token}"},
         )
     ).json()
     pay_details = invoice["payments"][0]

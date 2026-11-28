@@ -20,18 +20,20 @@ from api.db import AsyncSession
 from api.exceptions import EmailSendError
 from api.logging import get_exception_message, get_logger
 from api.redis import Redis
-from api.schemas.auth import LoginFIDOData, ResetPasswordFinalize
+from api.schemas.auth import LoginFIDOData, ResetPasswordFIDO2Begin, ResetPasswordFinalize
 from api.schemas.policies import Policy
 from api.schemas.tasks import SendVerificationEmailMessage
 from api.schemas.tokens import CreateDBToken
-from api.schemas.users import DisplayUser, DisplayUserWithToken
+from api.schemas.users import DisplayUser, DisplayUserWithToken, TOTPSetup
 from api.services.crud import CRUDService, ModelDictT
 from api.services.crud.repositories import UserRepository
 from api.services.crud.templates import TemplateService
 from api.services.crud.tokens import TokenService
 from api.services.email import EmailService
 from api.services.plugin_registry import PluginRegistry
+from api.services.security_alerts import SecurityAlertService
 from api.services.settings import SettingService
+from api.services.two_factor import TwoFactorService
 from api.settings import Settings
 from api.types import PasswordHasherProtocol, TasksBroker
 
@@ -57,6 +59,8 @@ class UserService(CRUDService[models.User]):
         template_service: TemplateService,
         email_service: EmailService,
         plugin_registry: PluginRegistry,
+        two_factor: TwoFactorService,
+        security_alerts: SecurityAlertService,
     ) -> None:
         super().__init__(session, container)
         self.redis_pool = redis_pool
@@ -68,6 +72,8 @@ class UserService(CRUDService[models.User]):
         self.template_service = template_service
         self.email_service = email_service
         self.plugin_registry = plugin_registry
+        self.two_factor = two_factor
+        self.security_alerts = security_alerts
 
     async def prepare_create(self, data: dict[str, Any], user: models.User | None = None) -> dict[str, Any]:
         data = await super().prepare_create(data)
@@ -141,9 +147,14 @@ class UserService(CRUDService[models.User]):
         return f"{base}/{tail}"
 
     async def check_rate_limit(self, rate_key: str, max_attempts: int, error_message: str) -> None:
-        if self.settings.is_testing():
-            return
         await utils.redis.check_rate_limit(self.redis_pool, rate_key, max_attempts, constants.RESET_RATE_WINDOW, error_message)
+
+    async def check_request_rate_limit(self, redis_key: str, user: models.User) -> None:
+        await self.check_rate_limit(
+            f"{redis_key}:request:rate:user:{user.id}",
+            constants.RESET_REQUEST_MAX_ATTEMPTS,
+            "Too many requests. Please try again later.",
+        )
 
     async def generic_email_code_flow(
         self,
@@ -156,11 +167,7 @@ class UserService(CRUDService[models.User]):
         expire_time: int = constants.SHORT_EXPIRATION,
         token_generator: Callable[[], str] = utils.authorization.generate_reset_token,
     ) -> None:
-        await self.check_rate_limit(
-            f"{redis_key}:request:rate:user:{user.id}",
-            constants.RESET_REQUEST_MAX_ATTEMPTS,
-            "Too many requests. Please try again later.",
-        )
+        await self.check_request_rate_limit(redis_key, user)
         policy = await self.setting_service.get_setting(Policy)
         if not self.email_service.is_enabled(policy.email_settings):  # pragma: no cover
             return
@@ -172,7 +179,21 @@ class UserService(CRUDService[models.User]):
         await self.email_service.for_server(policy).send(user.email, email_title, message.text, html=message.is_html)
         await self.plugin_registry.run_hook(f"{hook_name}_requested", user, token)
 
+    @staticmethod
+    def requires_admin_reset(user: models.User) -> bool:
+        return user.is_superuser and not user.has_second_factor
+
+    @staticmethod
+    def can_get_token_by_email(user: models.User) -> bool:
+        return not user.is_superuser and not user.has_second_factor
+
     async def reset_user_password(self, user: models.User) -> None:
+        if not user.is_enabled:
+            return
+        if self.requires_admin_reset(user):
+            await self.check_request_rate_limit(RESET_REDIS_KEY, user)
+            await self.security_alerts.superuser_reset_requested(user)
+            return
         try:
             await self.generic_email_code_flow(
                 RESET_REDIS_KEY,
@@ -203,20 +224,49 @@ class UserService(CRUDService[models.User]):
             await self.token_service.logout_all(user)
         await self.plugin_registry.run_hook("password_changed", user)
 
+    async def get_pending_reset(self, code: str) -> tuple[str, models.User]:
+        pending_key = f"{RESET_REDIS_KEY}:{utils.authorization.hash_reset_token(code)}"
+        user_id = await self.redis_pool.get(pending_key)
+        user = await self.get_or_none(user_id) if user_id is not None else None
+        if user and self.requires_admin_reset(user):
+            logger.warning(f"Refused to reset the password of superuser {user.id} by email")
+            user = None
+        if not user or not user.is_enabled:
+            raise HTTPException(422, "Invalid code")
+        return pending_key, user
+
+    async def begin_password_reset_fido2(self, data: ResetPasswordFIDO2Begin) -> dict[str, Any]:
+        _, user = await self.get_pending_reset(data.code)
+        return await self.two_factor.begin_fido2(user, constants.FIDO2_RESET_KEY, data.auth_host)
+
+    async def verify_reset_second_factor(self, user: models.User, pending_key: str, data: ResetPasswordFinalize) -> None:
+        if not user.has_second_factor:
+            return
+        if not data.totp_code and not data.fido2:
+            raise HTTPException(
+                403,
+                {"message": "Two-factor authentication is required", "tfa_types": self.two_factor.get_types(user)},
+            )
+        async with self.two_factor.limit_attempts(pending_key):
+            if data.fido2:
+                await self.two_factor.complete_fido2(
+                    user, constants.FIDO2_RESET_KEY, data.fido2.auth_host, data.fido2.credential
+                )
+            else:
+                await self.two_factor.verify_code(user, data.totp_code)
+
     async def finalize_password_reset(self, code: str, data: ResetPasswordFinalize, client_ip: str = "unknown") -> bool:
         await self.check_rate_limit(
             f"{RESET_REDIS_KEY}:rate:{client_ip}",
             constants.RESET_FINALIZE_MAX_ATTEMPTS,
             "Too many reset attempts. Please try again later.",
         )
-        token_hash = utils.authorization.hash_reset_token(code)
-        user_id = await self.redis_pool.getdel(f"{RESET_REDIS_KEY}:{token_hash}")
-        if user_id is None:
-            raise HTTPException(422, "Invalid code")
-        user = await self.get_or_none(user_id)
-        if not user:  # pragma: no cover
-            raise HTTPException(422, "Invalid code")
+        pending_key, user = await self.get_pending_reset(code)
+        await self.verify_reset_second_factor(user, pending_key, data)
+        await self.two_factor.consume(pending_key)
         await self.change_password(user, data.password, data.logout_all)
+        await self.session.commit()
+        await self.security_alerts.password_was_reset(user)
         return True
 
     async def finalize_email_verification(
@@ -232,24 +282,35 @@ class UserService(CRUDService[models.User]):
         if user_id is None:
             raise HTTPException(422, "Invalid code")
         user = await self.get_or_none(user_id)
-        if not user:  # pragma: no cover
+        if not user or not user.is_enabled:
             raise HTTPException(422, "Invalid code")
+        if user.is_verified:
+            raise HTTPException(422, "User is already verified")
         user.is_verified = True
         response: dict[str, Any] = {"success": True, "token": None}
-        if add_token and not user.tfa_enabled and not user.fido2_devices:
+        if add_token and self.can_get_token_by_email(user):
             token = await self.token_service.create(CreateDBToken(permissions=["full_control"], user_id=user.id))
             response["token"] = token.id
         return response
 
+    @staticmethod
+    def get_totp_setup(user: models.User) -> TOTPSetup:
+        if user.tfa_enabled:
+            raise HTTPException(422, "Two-factor authentication is already enabled")
+        return TOTPSetup(key=user.totp_key, url=user.totp_url)
+
     async def verify_totp(self, user: models.User, code: str) -> list[str]:
-        if not pyotp.TOTP(user.totp_key).verify(code.replace(" ", "")):
+        if user.tfa_enabled:
+            raise HTTPException(422, "Two-factor authentication is already enabled")
+        if not await self.two_factor.use_totp(user, code):
             raise HTTPException(422, "Invalid code")
         recovery_codes = [utils.authorization.generate_tfa_recovery_code() for _ in range(10)]
         user.update(tfa_enabled=True, recovery_codes=recovery_codes)
         return recovery_codes
 
     async def disable_totp(self, user: models.User) -> bool:
-        user.update(tfa_enabled=False, totp_key=pyotp.random_base32(), recovery_codes=[])
+        user.update(tfa_enabled=False, totp_key=pyotp.random_base32(), last_totp_step=None, recovery_codes=[])
+        await self.security_alerts.tfa_disabled(user)
         return True
 
     async def register_fido2_begin(self, user: models.User, auth_data: LoginFIDOData) -> dict[str, Any]:  # pragma: no cover
@@ -274,13 +335,12 @@ class UserService(CRUDService[models.User]):
         if "name" not in data or "auth_host" not in data:
             raise HTTPException(422, "Missing name")
         auth_host = data["auth_host"]
-        state = await self.redis_pool.get(f"{constants.FIDO2_REGISTER_KEY}:{user.id}")
+        state = await self.redis_pool.getdel(f"{constants.FIDO2_REGISTER_KEY}:{user.id}")
         state = json.loads(state) if state else None
         try:
             auth_data = Fido2Server(PublicKeyCredentialRpEntity(name="Bitcart", id=auth_host)).register_complete(state, data)
         except Exception as e:
             raise HTTPException(422, str(e)) from None
-        await self.redis_pool.delete(f"{constants.FIDO2_REGISTER_KEY}:{user.id}")
         user.fido2_devices.append(
             {
                 "name": data["name"],
@@ -290,9 +350,10 @@ class UserService(CRUDService[models.User]):
         )
         return True
 
-    async def fido2_delete_device(self, user: models.User, device_id: str) -> bool:  # pragma: no cover
+    async def fido2_delete_device(self, user: models.User, device_id: str) -> bool:
         for device in user.fido2_devices:
             if device["id"] == device_id:
                 user.fido2_devices.remove(device)
+                await self.security_alerts.security_key_removed(user)
                 break
         return True

@@ -35,9 +35,11 @@ from api.services.payout_manager import PayoutManager
 from api.services.plugin_manager import PluginManager
 from api.services.plugin_registry import PluginRegistry
 from api.services.renderer import RendererClient
+from api.services.security_alerts import SecurityAlertService
 from api.services.server_manager import ServerManager
 from api.services.settings import SettingService
 from api.services.template_alerts import TemplateAlertService
+from api.services.two_factor import TwoFactorService
 from api.services.wallet_data import WalletDataService
 from api.settings import Settings
 from api.types import AuthServiceProtocol
@@ -60,6 +62,8 @@ class ServicesProvider(Provider):
         FileService,
         RefundService,
         TemplateAlertService,
+        SecurityAlertService,
+        TwoFactorService,
         scope=Scope.SESSION,
     )
     auth_service = provide(AuthService, scope=Scope.SESSION)

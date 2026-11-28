@@ -1,9 +1,9 @@
-import functools
 import os
 import subprocess
 import tempfile
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, NewType, cast
 from unittest.mock import AsyncMock
@@ -20,6 +20,7 @@ from pwdlib import PasswordHash
 from pwdlib.hashers.bcrypt import BcryptHasher
 from sqlalchemy import text
 
+from api import utils
 from api.bootstrap import get_app
 from api.db import AsyncEngine, create_async_engine
 from api.ioc import build_container, setup_dishka
@@ -296,10 +297,26 @@ def exchange_rates_cryptos(
         mocker.patch.object(coin_service, "_cryptos", cryptos)
 
 
-# TODO: remove and port to app itself once we added rate limits to TOTP
-@pytest.fixture(autouse=True)
-def totp_valid_window(mocker: pytest_mock.MockerFixture) -> None:
-    mocker.patch.object(pyotp.TOTP, "verify", functools.partialmethod(pyotp.TOTP.verify, valid_window=1))
+class TOTPClock:
+    def __init__(self) -> None:
+        self.time = utils.time.now()
+
+    def now(self) -> datetime:
+        return self.time
+
+    def code(self, key: str) -> str:
+        return pyotp.TOTP(key).at(self.time)
+
+    def next_code(self, key: str) -> str:
+        self.time += timedelta(seconds=30)
+        return self.code(key)
+
+
+@pytest.fixture
+def totp_clock(mocker: pytest_mock.MockerFixture) -> TOTPClock:
+    clock = TOTPClock()
+    mocker.patch("api.utils.time.now", clock.now)
+    return clock
 
 
 @pytest.fixture
