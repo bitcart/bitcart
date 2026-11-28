@@ -9,6 +9,8 @@ from api.services.ext.tor import TorService
 
 class OnionHostMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        if request.scope["path"].removeprefix(request.scope.get("root_path", "")).startswith("/health/"):
+            return await call_next(request)
         tor_service = await request.state.dishka_container.get(TorService)
         response = await call_next(request)
         host = request.headers.get("host", "").split(":")[0]

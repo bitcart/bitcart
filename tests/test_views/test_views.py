@@ -22,10 +22,11 @@ from dishka import Scope
 from fastapi import FastAPI, HTTPException
 from httpx import Request as HttpRequest
 from httpx_ws import AsyncWebSocketSession, WebSocketDisconnect, aconnect_ws
+from redis import ConnectionError as RedisConnectionError
 from redis.observability.attributes import DB_CLIENT_CONNECTION_STATE, ConnectionState
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
-from starlette.status import WS_1008_POLICY_VIOLATION
+from starlette.status import WS_1008_POLICY_VIOLATION, WS_1012_SERVICE_RESTART
 from taskiq.exceptions import TaskiqResultTimeoutError
 
 from api import models, utils
@@ -1082,6 +1083,18 @@ async def test_invoice_ws(client: TestClient, token: str, store: dict[str, Any],
         async with aconnect_ws("/ws/invoices/invalid_id", client) as websocket:
             await check_ws_response(websocket, 0)
     assert exc.value.code == WS_1008_POLICY_VIOLATION
+
+
+async def test_websocket_closes_when_redis_is_lost(
+    client: TestClient, token: str, store: dict[str, Any], mocker: pytest_mock.MockerFixture
+) -> None:
+    invoice = await create_invoice(client, token, store_id=store["id"])
+    mocker.patch.object(utils.redis.MyPubSub, "listen", side_effect=RedisConnectionError)
+    websocket: AsyncWebSocketSession
+    async with aconnect_ws(f"/ws/invoices/{invoice['id']}", client) as websocket:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            await websocket.receive_json(timeout=5)
+    assert exc.value.code == WS_1012_SERVICE_RESTART
 
 
 def get_in_use_connections(redis_pool: Redis) -> int:
@@ -2760,6 +2773,17 @@ async def test_health_ready(client: TestClient) -> None:
     resp = await client.get("/health/ready")
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok"}
+
+
+async def test_health_does_not_wait_for_redis(app: FastAPI, client: TestClient, mocker: pytest_mock.MockerFixture) -> None:
+    mocker.patch("api.services.ext.tor.TorService.get_data", side_effect=RedisConnectionError)
+    mocker.patch("api.views.health.REDIS_READINESS_TIMEOUT", 0.01)
+    redis = await app.state.dishka_container.get(Redis)
+    mocker.patch.object(redis, "ping", side_effect=lambda: asyncio.sleep(5))
+    assert (await client.get("/health/live")).json() == {"status": "ok"}
+    resp = await client.get("/health/ready")
+    assert resp.status_code == 503
+    assert resp.json() == {"status": "degraded", "detail": "redis unreachable"}
 
 
 async def test_health_ready_daemon_timeout(

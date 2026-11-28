@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.security import SecurityScopes
 from fastapi.websockets import WebSocket
 from starlette.endpoints import WebSocketEndpoint
-from starlette.status import WS_1008_POLICY_VIOLATION
+from starlette.status import WS_1008_POLICY_VIOLATION, WS_1012_SERVICE_RESTART
 
 from api import models, utils
 from api.constants import AuthScopes
@@ -74,16 +74,17 @@ class GenericWebsocketEndpoint(WebSocketEndpoint):
         if await self.maybe_exit_early(websocket):
             return
         self.subscriber = await utils.redis.make_subscriber(redis_pool, f"{self.NAME}:{self.object_id}")
-        self.poll_task = utils.tasks.create_task(self.poll_subs(websocket))
         try:
             await websocket.accept()
         except BaseException:
             await self.close_subscriber()
             raise
+        self.poll_task = utils.tasks.create_task(self.poll_subs(websocket))
 
     async def poll_subs(self, websocket: WebSocket) -> None:
         async for message in utils.redis.listen_channel(cast(utils.redis.MyPubSub, self.subscriber)):
             await websocket.send_json(message)
+        await websocket.close(code=WS_1012_SERVICE_RESTART)
 
     async def close_subscriber(self) -> None:
         if self.poll_task:

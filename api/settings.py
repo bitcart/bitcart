@@ -6,10 +6,13 @@ from typing import Annotated
 
 from pydantic import Field, PostgresDsn, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from redis.asyncio.connection import parse_url as parse_redis_url
 from starlette.config import Config
 from starlette.datastructures import CommaSeparatedStrings
 
 from api.constants import HTTPS_REVERSE_PROXIES
+
+INVALID_REDIS_URL = "must look like redis://host:port/db, rediss://host:port/db or unix:///absolute/path?db=N"
 
 
 class Environment(StrEnum):
@@ -34,9 +37,7 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 5
     DB_POOL_RECYCLE_SECONDS: int = 600
 
-    REDIS_HOST: str = "127.0.0.1"
-    REDIS_PORT: int = 6379
-    REDIS_DB: int = 0
+    REDIS_URL: str = "redis://127.0.0.1:6379/0"
 
     SENTRY_DSN: str | None = None
 
@@ -88,6 +89,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file="conf/.env",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     config: Config = Field(default_factory=lambda: Config("conf/.env" if os.path.exists("conf/.env") else None))
@@ -113,15 +115,20 @@ class Settings(BaseSettings):
     def logserver_host(self) -> str:
         return "0.0.0.0" if self.DOCKER_ENV else "localhost"
 
-    @property
-    def redis_url(self) -> str:
-        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
-
     @field_validator("DB_DATABASE")
     @classmethod
     def validate_db_database(cls, v: str, info: ValidationInfo) -> str:
         if info.data["ENV"] == Environment.testing:
             return f"{v}_test"
+        return v
+
+    @field_validator("REDIS_URL")
+    @classmethod
+    def validate_redis_url(cls, v: str) -> str:
+        try:
+            parse_redis_url(v)
+        except ValueError:
+            raise ValueError(INVALID_REDIS_URL) from None
         return v
 
     @field_validator("ENABLED_CRYPTOS", mode="before")
