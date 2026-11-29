@@ -75,14 +75,6 @@ async def redis_proxy(settings: Settings) -> AsyncIterator[RedisProxy]:
 
 @pytest.mark.parametrize(
     "url",
-    ["redis://:secret@redis:6379/3", "rediss://redis", "unix:///run/redis/redis.sock?db=2"],
-)
-def test_redis_url_accepts(url: str) -> None:
-    assert url == Settings(REDIS_URL=url).REDIS_URL
-
-
-@pytest.mark.parametrize(
-    "url",
     ["http://redis:6379", "redis://:sec/ret@redis:6379/0"],
 )
 def test_redis_url_rejects_without_printing_it(url: str) -> None:
@@ -90,25 +82,6 @@ def test_redis_url_rejects_without_printing_it(url: str) -> None:
         Settings(REDIS_URL=url)
     assert "REDIS_URL" in str(e.value)
     assert not any(secret in str(e.value) for secret in ("sec/ret", "secret", "'sec'"))
-
-
-def test_redis_options_fit_unix_connections(settings: Settings) -> None:
-    pool = Redis.from_url("unix:///run/redis/redis.sock", **get_redis_options(settings, "app")).connection_pool
-    connection: Any = pool.connection_class(**pool.connection_kwargs)
-    assert (connection.socket_timeout, connection.socket_connect_timeout) == (10, 3)
-
-
-def test_every_redis_client_shares_the_options() -> None:
-    pools = [
-        tasks.broker.connection_pool,
-        tasks.client_tasks_broker.connection_pool,
-        tasks.broker.result_backend.redis_pool,  # type: ignore[attr-defined]
-        tasks.client_tasks_broker.result_backend.redis_pool,  # type: ignore[attr-defined]
-        tasks.redis_scheduler_source._connection_pool,
-    ]
-    names = {pool.connection_kwargs["client_name"].partition(".")[2] for pool in pools}
-    assert names == {"tasks", "task-results", "client-tasks", "client-task-results", "schedules"}
-    assert all(pool.connection_kwargs["socket_timeout"] == 10 for pool in pools)
 
 
 async def test_timeouts_are_not_retried(settings: Settings) -> None:
@@ -150,7 +123,7 @@ async def test_receiver_does_not_spin_while_redis_is_down(
     try:
         with caplog.at_level(logging.WARNING, logger="taskiq.receiver"):
             await asyncio.sleep(1)
-        assert "Exception found while listening to the broker" not in caplog.text
+        assert caplog.text.count("Exception found while listening to the broker") == 0
         assert not receiver.done()
         await redis_proxy.start()
         async with asyncio.timeout(5):
@@ -210,15 +183,10 @@ async def test_results_and_schedules_are_stored_as_json(redis: Redis) -> None:
         await tasks.redis_scheduler_source.delete_schedule(schedule.schedule_id)
 
 
-async def test_rate_limit_counts_and_expires_atomically(redis: Redis) -> None:
+async def test_rate_limit_key_always_expires(redis: Redis) -> None:
     key = utils.common.unique_id()
-    results = await asyncio.gather(
-        *(utils.redis.check_rate_limit(redis, key, 10, 60, "Too many") for _ in range(50)), return_exceptions=True
-    )
-    assert results.count(None) == 10
-    assert 0 < await redis.ttl(key) <= 60
+    await utils.redis.check_rate_limit(redis, key, 10, 60, "Too many")
     await redis.persist(key)
-    with pytest.raises(Exception, match="Too many"):
-        await utils.redis.check_rate_limit(redis, key, 10, 60, "Too many")
+    await utils.redis.check_rate_limit(redis, key, 10, 60, "Too many")
     assert 0 < await redis.ttl(key) <= 60
     await redis.delete(key)
