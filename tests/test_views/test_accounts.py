@@ -335,10 +335,11 @@ async def test_totp_disable_requires_password(
     client: TestClient, user: dict[str, Any], token: str, totp_clock: TOTPClock, sent_emails: AsyncMock
 ) -> None:
     headers = {"Authorization": f"Bearer {token}"}
+    body = {"password": static_data.USER_PWD}
+    assert (await client.post("/users/2fa/disable", json=body, headers=headers)).status_code == 422
     await enable_totp(client, user, totp_clock)
     assert (await client.post("/users/2fa/disable", json={"password": "wrong"}, headers=headers)).status_code == 422
-    resp = await client.post("/users/2fa/disable", json={"password": static_data.USER_PWD}, headers=headers)
-    assert resp.status_code == 200
+    assert (await client.post("/users/2fa/disable", json=body, headers=headers)).status_code == 200
     assert subjects(sent_emails) == ["Two-factor authentication turned off"]
     await enable_totp(client, user, totp_clock)
 

@@ -309,11 +309,13 @@ class UserService(CRUDService[models.User]):
         return recovery_codes
 
     async def disable_totp(self, user: models.User) -> bool:
+        if not user.tfa_enabled:
+            raise HTTPException(422, "Two-factor authentication is not enabled")
         user.update(tfa_enabled=False, totp_key=pyotp.random_base32(), last_totp_step=None, recovery_codes=[])
         await self.security_alerts.tfa_disabled(user)
         return True
 
-    async def register_fido2_begin(self, user: models.User, auth_data: LoginFIDOData) -> dict[str, Any]:  # pragma: no cover
+    async def register_fido2_begin(self, user: models.User, auth_data: LoginFIDOData) -> dict[str, Any]:
         existing_credentials = [AttestedCredentialData(bytes.fromhex(x["device_data"])) for x in user.fido2_devices]
         options, state = Fido2Server(PublicKeyCredentialRpEntity(name="Bitcart", id=auth_data.auth_host)).register_begin(
             PublicKeyCredentialUserEntity(
