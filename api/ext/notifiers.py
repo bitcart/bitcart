@@ -46,7 +46,7 @@ def get_destination_error(schema: dict[str, Any], data: dict[str, Any]) -> str |
 
 
 def get_safe_data(schema: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
-    supported = merge_details(schema).keys() - UNSAFE_PARAMS - get_hidden_params(schema)
+    supported = merge_details(schema).keys() - {*USELESS_PARAMS, *UNSAFE_PARAMS} - get_hidden_params(schema)
     return {key: value for key, value in data.items() if key in supported}
 
 

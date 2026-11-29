@@ -54,7 +54,7 @@ async def test_removed_provider_is_kept_with_an_error_and_not_sent(
 def test_unsafe_and_unknown_arguments_are_not_passed_to_providers() -> None:
     schema = next(notifier for notifier in all_notifers() if notifier["service_name"] == "Telegram")
     data = {"bot_token": "token", "verify": False, "asset": {}, "template": "custom", "redirect": "yes"}
-    assert get_safe_data(schema, data) == {"bot_token": "token", "verify": False}
+    assert get_safe_data(schema, data) == {"bot_token": "token"}
 
 
 async def test_providers_get_no_templates_and_no_redirects(
