@@ -8,7 +8,6 @@ from fastapi import HTTPException, Request
 from fido2.server import Fido2Server
 from fido2.webauthn import (
     AttestedCredentialData,
-    AuthenticatorAttachment,
     PublicKeyCredentialRpEntity,
     PublicKeyCredentialUserEntity,
     UserVerificationRequirement,
@@ -325,7 +324,6 @@ class UserService(CRUDService[models.User]):
             ),
             existing_credentials,
             user_verification=UserVerificationRequirement.PREFERRED,
-            authenticator_attachment=AuthenticatorAttachment.CROSS_PLATFORM,
         )
         await self.redis_pool.set(
             f"{constants.FIDO2_REGISTER_KEY}:{user.id}", json.dumps(state), ex=constants.SHORT_EXPIRATION
