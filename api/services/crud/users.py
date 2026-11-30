@@ -222,6 +222,8 @@ class UserService(CRUDService[models.User]):
         if logout_all:
             await self.token_service.logout_all(user)
         await self.plugin_registry.run_hook("password_changed", user)
+        await self.session.commit()
+        await self.security_alerts.password_changed(user)
 
     async def get_pending_reset(self, code: str) -> tuple[str, models.User]:
         pending_key = f"{RESET_REDIS_KEY}:{utils.authorization.hash_reset_token(code)}"
@@ -264,8 +266,6 @@ class UserService(CRUDService[models.User]):
         await self.verify_reset_second_factor(user, pending_key, data)
         await self.two_factor.consume(pending_key)
         await self.change_password(user, data.password, data.logout_all)
-        await self.session.commit()
-        await self.security_alerts.password_was_reset(user)
         return True
 
     async def finalize_email_verification(
@@ -316,12 +316,15 @@ class UserService(CRUDService[models.User]):
             raise HTTPException(422, "Invalid code")
         recovery_codes = [utils.authorization.generate_tfa_recovery_code() for _ in range(10)]
         user.update(tfa_enabled=True, recovery_codes=recovery_codes)
+        await self.session.commit()
+        await self.security_alerts.tfa_enabled(user)
         return recovery_codes
 
     async def disable_totp(self, user: models.User) -> bool:
         if not user.tfa_enabled:
             raise HTTPException(422, "Two-factor authentication is not enabled")
         user.update(tfa_enabled=False, totp_key=pyotp.random_base32(), last_totp_step=None, recovery_codes=[])
+        await self.session.commit()
         await self.security_alerts.tfa_disabled(user)
         return True
 
@@ -342,7 +345,7 @@ class UserService(CRUDService[models.User]):
         )
         return dict(options)
 
-    async def fido2_complete_registration(self, user: models.User, request: Request) -> bool:  # pragma: no cover
+    async def fido2_complete_registration(self, user: models.User, request: Request) -> bool:
         data = await request.json()
         if "name" not in data or "auth_host" not in data:
             raise HTTPException(422, "Missing name")
@@ -360,12 +363,15 @@ class UserService(CRUDService[models.User]):
                 "device_data": cast(AttestedCredentialData, auth_data.credential_data).hex(),
             }
         )
+        await self.session.commit()
+        await self.security_alerts.security_key_added(user)
         return True
 
     async def fido2_delete_device(self, user: models.User, device_id: str) -> bool:
         for device in user.fido2_devices:
             if device["id"] == device_id:
                 user.fido2_devices.remove(device)
+                await self.session.commit()
                 await self.security_alerts.security_key_removed(user)
                 break
         return True

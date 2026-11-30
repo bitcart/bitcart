@@ -80,6 +80,10 @@ async def account_alert_test_context(data: TemplateTestData[None]) -> dict[str, 
     return {"email": data.user.email}
 
 
+async def security_change_test_context(data: TemplateTestData[None]) -> dict[str, Any]:
+    return {"email": data.user.email, "change": "Two-factor authentication was turned on for your account."}
+
+
 async def syncinfo_test_context(data: TemplateTestData[None]) -> dict[str, Any]:
     daemons = await (await data.container.get(ManagementService)).get_syncinfo()
     return {"syncinfo_data": daemons, "failed_daemons": daemons}
@@ -96,11 +100,9 @@ def default_templates() -> list[Template]:
         ("fallback_note", TemplateScope.STORE, TemplateAudience.EXTERNAL, invoice_test_context),
         ("forgotpassword", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, email_code_test_context),
         ("verifyemail", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, email_code_test_context),
-        ("password_changed", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, account_alert_test_context),
+        ("security_change", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, security_change_test_context),
         ("superuser_password_reset", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, account_alert_test_context),
         ("wrong_tfa_code", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, account_alert_test_context),
-        ("tfa_disabled", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, account_alert_test_context),
-        ("security_key_removed", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, account_alert_test_context),
         ("syncinfo", TemplateScope.GLOBAL, TemplateAudience.AUTHOR, syncinfo_test_context),
     ]
     return [

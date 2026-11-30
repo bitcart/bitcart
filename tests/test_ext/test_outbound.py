@@ -344,7 +344,7 @@ async def test_server_and_store_alerts_use_their_own_email_rules(
         assert smtp_server.commands == []
         for send in (
             template_alerts.send(None, "text"),
-            security_alerts.password_was_reset(user),
+            security_alerts.password_changed(user),
             user_service.send_verification_email(user),
         ):
             smtp_server.commands.clear()

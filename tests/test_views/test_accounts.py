@@ -14,7 +14,7 @@ from dishka import Scope
 from fastapi import FastAPI
 from fido2.cose import ES256
 from fido2.utils import sha256, websafe_encode
-from fido2.webauthn import AttestedCredentialData, AuthenticatorData, CollectedClientData
+from fido2.webauthn import AttestationObject, AttestedCredentialData, AuthenticatorData, CollectedClientData
 
 from api import utils
 from api.constants import (
@@ -52,6 +52,22 @@ class SecurityKey:
             b"\0" * 16, self.credential_id, ES256.from_cryptography_key(self.private_key.public_key())
         )
         self.device = {"name": "key", "id": "device", "device_data": self.credential.hex()}
+
+    def register(self, options: dict[str, Any]) -> dict[str, Any]:
+        client_data = CollectedClientData.create(
+            CollectedClientData.TYPE.CREATE, options["publicKey"]["challenge"], f"https://{AUTH_HOST}"
+        )
+        flags = AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.AT
+        auth_data = AuthenticatorData.create(sha256(AUTH_HOST.encode()), flags, 0, bytes(self.credential))
+        return {
+            "id": websafe_encode(self.credential_id),
+            "rawId": websafe_encode(self.credential_id),
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": websafe_encode(client_data),
+                "attestationObject": websafe_encode(AttestationObject.create("none", auth_data, {})),
+            },
+        }
 
     def sign(self, options: dict[str, Any]) -> dict[str, Any]:
         client_data = CollectedClientData.create(
@@ -229,6 +245,7 @@ async def test_user_is_emailed_about_repeated_wrong_codes_once_an_hour(
 ) -> None:
     await update_user(app, limited_user["id"], is_verified=True)
     await enable_totp(client, limited_user, totp_clock)
+    sent_emails.reset_mock()
     for _ in range(TFA_ALERT_MIN_ATTEMPTS - 1):
         await send_code(client, await log_in(client, limited_user), WRONG_CODE)
     assert subjects(sent_emails) == []
@@ -354,6 +371,25 @@ async def test_second_factor_needs_a_verified_email(
         await update_user(app, limited_user["id"], is_verified=True)
 
 
+async def test_user_is_emailed_about_security_changes(
+    app: FastAPI, client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock, sent_emails: AsyncMock
+) -> None:
+    await update_user(app, limited_user["id"], is_verified=True)
+    token = (await create_token(client, limited_user, permissions=["full_control"]))["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    body = {"auth_host": AUTH_HOST, "password": static_data.USER_PWD}
+    options = (await client.post("/users/2fa/fido2/register/begin", json=body, headers=headers)).json()
+    key = {"name": "key", "auth_host": AUTH_HOST, **SecurityKey().register(options)}
+    assert (await client.post("/users/2fa/fido2/register/complete", json=key, headers=headers)).status_code == 200
+    assert len((await client.get("/users/me", headers=headers)).json()["fido2_devices"]) == 1
+    code = totp_clock.code(await get_totp_key(client, token))
+    body = {"code": code, "password": static_data.USER_PWD}
+    assert (await client.post("/users/2fa/totp/verify", json=body, headers=headers)).status_code == 200
+    body = {"old_password": static_data.USER_PWD, "password": NEW_PASSWORD}
+    assert (await client.post("/users/password", json=body, headers=headers)).status_code == 200
+    assert subjects(sent_emails) == ["Security key added", "Two-factor authentication turned on", "Your password was changed"]
+
+
 async def test_totp_disable_requires_password(
     app: FastAPI, client: TestClient, user: dict[str, Any], token: str, totp_clock: TOTPClock, sent_emails: AsyncMock
 ) -> None:
@@ -364,7 +400,7 @@ async def test_totp_disable_requires_password(
     await enable_totp(client, user, totp_clock)
     assert (await client.post("/users/2fa/disable", json={"password": "wrong"}, headers=headers)).status_code == 422
     assert (await client.post("/users/2fa/disable", json=body, headers=headers)).status_code == 200
-    assert subjects(sent_emails) == ["Two-factor authentication turned off"]
+    assert subjects(sent_emails) == ["Two-factor authentication turned on", "Two-factor authentication turned off"]
     await enable_totp(client, user, totp_clock)
 
 
@@ -480,11 +516,13 @@ async def test_security_alerts_use_the_global_templates(
     client: TestClient, token: str, limited_user: dict[str, Any], email_codes: list[str], sent_emails: AsyncMock
 ) -> None:
     headers = {"Authorization": f"Bearer {token}"}
-    template = (await client.post("/templates", json={"name": "alert", "text": "custom {{ email }}"}, headers=headers)).json()
-    await client.post("/manage/policies", json={"global_templates": {"password_changed": template["id"]}}, headers=headers)
+    body = {"name": "alert", "text": "custom {{ email }}: {{ change }}"}
+    template = (await client.post("/templates", json=body, headers=headers)).json()
+    await client.post("/manage/policies", json={"global_templates": {"security_change": template["id"]}}, headers=headers)
     assert (await finalize_reset(client, await request_reset(client, limited_user, email_codes))).status_code == 200
     email = limited_user["email"]
-    assert sent_emails.call_args.args[1:4] == (email, "Your password was changed", f"custom {email}")
+    expected = (email, "Your password was changed", f"custom {email}: The password of your account was changed.")
+    assert sent_emails.call_args.args[1:4] == expected
 
 
 async def test_disabled_users_get_no_codes_and_cannot_use_them(

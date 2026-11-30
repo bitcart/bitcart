@@ -184,7 +184,7 @@ async def fido2_complete_registration(
     user_service: FromDishka[UserService],
     request: Request,
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
-) -> Any:  # pragma: no cover
+) -> Any:
     return await user_service.fido2_complete_registration(user, request)
 
 
