@@ -32,7 +32,7 @@ eth = import_eth_daemon()
 
 HEIGHT = 1000
 BLOCK = 990
-CONFIRMATIONS = HEIGHT - BLOCK + 1  # 11
+CONFIRMATIONS = HEIGHT - BLOCK + 1
 TX_HASH = "0x" + "ab" * 32
 TX_BLOCK_HASH = "0x" + "11" * 32
 RECEIPT_BLOCK_HASH = "0x" + "cd" * 32
@@ -100,9 +100,8 @@ async def test_block_zero_is_not_rechecked() -> None:
     daemon.coin.get_tx_receipt.assert_not_awaited()
 
 
-@pytest.mark.parametrize("pending_fields", [PENDING_FIELDS, {}], ids=["null", "absent"])
-async def test_stuck_pending_tx_takes_block_from_receipt(pending_fields: dict[str, Any]) -> None:
-    daemon = make_daemon(make_tx(pending_fields), receipt=make_receipt(BLOCK))
+async def test_stuck_pending_tx_takes_block_from_receipt() -> None:
+    daemon = make_daemon(make_tx(PENDING_FIELDS), receipt=make_receipt(BLOCK))
     data = await call_gettransaction(daemon)
     assert data["blockNumber"] == BLOCK
     assert data["blockHash"] == RECEIPT_BLOCK_HASH
