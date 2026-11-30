@@ -52,6 +52,7 @@ TFA_PENDING_MAX_ATTEMPTS = 5  # wrong second factors until a login or password r
 TFA_PENDING_ATTEMPTS_WINDOW = 60 * 60  # must not be shorter than the lifetime of the codes above
 TFA_USER_MAX_ATTEMPTS = 10  # wrong codes per user in the window below, reset by a correct code
 TFA_USER_ATTEMPTS_WINDOW = 60 * 60  # fixed window in seconds
+TFA_ALERT_MIN_ATTEMPTS = 3  # wrong codes in the user window above before the user is emailed
 TFA_ALERT_WINDOW = 60 * 60  # seconds between emails about wrong two-factor codes
 FIDO2_REGISTER_KEY = "fido2_register_cache"
 FIDO2_LOGIN_KEY = "fido2_login_cache"

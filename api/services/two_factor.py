@@ -58,7 +58,8 @@ class TwoFactorService:
         if attempts > constants.TFA_USER_MAX_ATTEMPTS:
             raise HTTPException(429, "Too many attempts. Please try again later.")
         if not await self.use_totp(user, code) and not await self.use_recovery_code(user, code):
-            await self.security_alerts.wrong_tfa_code(user)
+            if attempts >= constants.TFA_ALERT_MIN_ATTEMPTS:
+                await self.security_alerts.wrong_tfa_code(user)
             raise HTTPException(422, "Invalid code")
         await self.redis_pool.delete(attempts_key)
 

@@ -20,6 +20,7 @@ from api import utils
 from api.constants import (
     RESET_FINALIZE_MAX_ATTEMPTS,
     RESET_REQUEST_MAX_ATTEMPTS,
+    TFA_ALERT_MIN_ATTEMPTS,
     TFA_LOGIN_EXPIRATION,
     TFA_PENDING_MAX_ATTEMPTS,
     TFA_USER_MAX_ATTEMPTS,
@@ -218,12 +219,16 @@ async def test_correct_code_resets_the_limit(
     assert not await redis.exists(f"tfa_attempts:user:{limited_user['id']}")
 
 
-async def test_user_is_emailed_about_wrong_codes_once_an_hour(
+async def test_user_is_emailed_about_repeated_wrong_codes_once_an_hour(
     client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock, sent_emails: AsyncMock, redis: Redis
 ) -> None:
     await enable_totp(client, limited_user, totp_clock)
-    for _ in range(3):
+    for _ in range(TFA_ALERT_MIN_ATTEMPTS - 1):
         await send_code(client, await log_in(client, limited_user), WRONG_CODE)
+    assert subjects(sent_emails) == []
+    await send_code(client, await log_in(client, limited_user), WRONG_CODE)
+    assert subjects(sent_emails) == ["Wrong two-factor code"]
+    await send_code(client, await log_in(client, limited_user), WRONG_CODE)
     assert subjects(sent_emails) == ["Wrong two-factor code"]
     assert sent_emails.call_args.args[1] == limited_user["email"]
     assert await redis.ttl(f"tfa_alert:{limited_user['id']}") > 0
