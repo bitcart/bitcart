@@ -7,6 +7,7 @@ import pyotp
 from fastapi import HTTPException
 from fido2.server import Fido2Server
 from fido2.webauthn import AttestedCredentialData, PublicKeyCredentialRpEntity, UserVerificationRequirement
+from pyotp.utils import strings_equal
 
 from api import constants, models, utils
 from api.redis import Redis
@@ -66,11 +67,16 @@ class TwoFactorService:
     async def use_totp(self, user: models.User, code: str) -> bool:
         if not code.isascii():
             return False
-        now = utils.time.now()
+        code = code.replace(" ", "")
         totp = pyotp.TOTP(user.totp_key)
-        if not totp.verify(code.replace(" ", ""), for_time=now):
-            return False
-        return await self.user_repository.use_totp_step(user, totp.timecode(now))
+        current_step = totp.timecode(utils.time.now())
+        drift = constants.TFA_TOTP_DRIFT_STEPS
+        for step in range(current_step - drift, current_step + drift + 1):
+            if not strings_equal(code, totp.generate_otp(step)):
+                continue
+            if await self.user_repository.use_totp_step(user, step):
+                return True
+        return False
 
     async def use_recovery_code(self, user: models.User, code: str) -> bool:
         if not code.isascii() or not code.isprintable():

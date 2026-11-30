@@ -48,6 +48,7 @@ SHORT_EXPIRATION = 60 * 60  # used for temporary codes
 TFA_RECOVERY_ALPHABET = "23456789BCDFGHJKMNPQRTVWXY".lower()  # avoid confusing chars
 TFA_RECOVERY_LENGTH = 5  # each part has 5 chars
 TFA_LOGIN_EXPIRATION = 60 * 15  # how long a login waits for the second factor
+TFA_TOTP_DRIFT_STEPS = 1  # TOTP steps before and after the current one whose codes are accepted
 TFA_PENDING_MAX_ATTEMPTS = 5  # wrong second factors until a login or password reset code stops working
 TFA_PENDING_ATTEMPTS_WINDOW = 60 * 60  # must not be shorter than the lifetime of the codes above
 TFA_USER_MAX_ATTEMPTS = 10  # wrong codes per user in the window below, reset by a correct code

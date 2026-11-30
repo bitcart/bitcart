@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pyotp
 import pytest
@@ -29,6 +30,7 @@ from api.redis import Redis
 from api.services.crud.repositories import UserRepository
 from api.services.crud.tokens import TFA_REDIS_KEY
 from api.services.crud.users import UserService
+from api.services.two_factor import TwoFactorService
 from tests.conftest import TOTPClock
 from tests.fixtures import static_data
 from tests.helper import create_token, get_totp_key, make_client
@@ -179,16 +181,8 @@ async def test_odd_codes_are_just_wrong(client: TestClient, limited_user: dict[s
         assert (resp.status_code, resp.json()["detail"]) == (422, "Invalid code")
 
 
-def count_verified_guesses(mocker: pytest_mock.MockerFixture) -> list[str]:
-    guesses: list[str] = []
-    verify = pyotp.TOTP.verify
-
-    def record(self: pyotp.TOTP, otp: str, *args: Any, **kwargs: Any) -> bool:
-        guesses.append(otp)
-        return verify(self, otp, *args, **kwargs)
-
-    mocker.patch.object(pyotp.TOTP, "verify", record)
-    return guesses
+def count_verified_guesses(mocker: pytest_mock.MockerFixture) -> MagicMock:
+    return mocker.spy(TwoFactorService, "use_totp")
 
 
 async def test_parallel_guesses_with_one_login_code(
@@ -199,7 +193,7 @@ async def test_parallel_guesses_with_one_login_code(
     guesses = count_verified_guesses(mocker)
     responses = await asyncio.gather(*(send_code(client, login_code, f"{i:06}") for i in range(250)))
     assert {response.status_code for response in responses} == {422}
-    assert len(guesses) == TFA_PENDING_MAX_ATTEMPTS
+    assert guesses.call_count == TFA_PENDING_MAX_ATTEMPTS
 
 
 async def test_parallel_guesses_with_many_login_codes(
@@ -210,7 +204,7 @@ async def test_parallel_guesses_with_many_login_codes(
     guesses = count_verified_guesses(mocker)
     responses = await asyncio.gather(*(send_code(client, login_codes[i % 50], f"{i:06}") for i in range(250)))
     assert {response.status_code for response in responses} == {422, 429}
-    assert len(guesses) == TFA_USER_MAX_ATTEMPTS
+    assert guesses.call_count == TFA_USER_MAX_ATTEMPTS
     resp = await send_code(client, await log_in(client, limited_user), totp_clock.next_code(limited_user["totp_key"]))
     assert resp.status_code == 429
 
@@ -267,12 +261,18 @@ async def test_totp_code_cannot_be_reused(client: TestClient, limited_user: dict
     assert sorted(response.status_code for response in responses) == [200] + [422] * 8
 
 
-async def test_totp_window_is_strict(client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock) -> None:
+async def test_totp_accepts_codes_one_step_away_once(
+    client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock
+) -> None:
     await enable_totp(client, limited_user, totp_clock)
-    key = limited_user["totp_key"]
-    previous = totp_clock.next_code(key)
-    totp_clock.next_code(key)
-    assert (await send_code(client, await log_in(client, limited_user), previous)).status_code == 422
+    totp = pyotp.TOTP(limited_user["totp_key"])
+    totp_clock.time += timedelta(minutes=5)
+
+    async def send_step(offset: int) -> int:
+        code = totp.at(totp_clock.time, offset)
+        return (await send_code(client, await log_in(client, limited_user), code)).status_code
+
+    assert [await send_step(offset) for offset in (-2, -1, -1, 1, 0)] == [422, 200, 422, 200, 422]
 
 
 async def test_only_one_request_consumes_a_login_code(
