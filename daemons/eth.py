@@ -47,7 +47,13 @@ from web3._utils.events import get_event_data
 from web3._utils.rpc_abi import RPC as ETHRPC
 from web3.contract import AsyncContract
 from web3.datastructures import AttributeDict
-from web3.exceptions import ABIFunctionNotFound, BlockNotFound, TransactionNotFound, Web3Exception
+from web3.exceptions import (
+    ABIFunctionNotFound,
+    BlockNotFound,
+    TransactionIndexingInProgress,
+    TransactionNotFound,
+    Web3Exception,
+)
 from web3.middleware import ExtraDataToPOAMiddleware, Web3Middleware
 from web3.middleware.base import MiddlewareOnion
 from web3.providers.rpc.async_rpc import HTTPSessionManager
@@ -667,6 +673,12 @@ class ETHDaemon(BlockProcessorDaemon):
     @rpc(requires_network=True)
     async def gettransaction(self, tx, wallet=None):
         data = self.coin.to_dict(await self.coin.get_transaction(tx))
+        if data.get("blockNumber") is None:
+            # eth_getTransactionByHash is cached and may hold the pending answer, receipts are not cached
+            with contextlib.suppress(TransactionNotFound, TransactionIndexingInProgress):
+                receipt = self.coin.to_dict(await self.coin.get_tx_receipt(tx))
+                for key in ("blockNumber", "blockHash", "transactionIndex"):
+                    data[key] = receipt[key]
         data["confirmations"] = await self.coin.get_confirmations(tx, data)
         return data
 
