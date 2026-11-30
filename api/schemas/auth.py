@@ -83,6 +83,7 @@ class ResetPasswordFinalize(Schema):
 
 class EmailVerifyFinalize(Schema):
     code: str
+    password: str = ""
 
 
 class EmailVerifyResponse(Schema):

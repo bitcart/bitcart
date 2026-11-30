@@ -3620,12 +3620,16 @@ async def test_verify_email_add_token(
     mocker.patch("api.services.email.Mailer.send")
     mocker.patch("api.utils.routing.get_redirect_url", side_effect=lambda url, code: auth_codes.append(code))
 
-    async def verify(verified_user: dict[str, Any]) -> str | None:
+    async def verify(verified_user: dict[str, Any], password: str = static_data.USER_PWD) -> str | None:
         await client.post("/users/verify", json={"email": verified_user["email"]})
-        resp = await client.post("/users/verify/finalize?add_token=true", json={"code": auth_codes[-1]})
+        body = {"code": auth_codes[-1], "password": password}
+        resp = await client.post("/users/verify/finalize?add_token=true", json=body)
         assert resp.status_code == 200
         return resp.json()["token"]
 
+    headers = {"Authorization": f"Bearer {token}"}
+    assert await verify(limited_user, password="wrong") is None
+    await client.patch(f"/users/{limited_user['id']}", json={"is_verified": False}, headers=headers)
     new_token = await verify(limited_user)
     assert new_token is not None
     limited_headers = {"Authorization": f"Bearer {new_token}"}
@@ -3634,7 +3638,6 @@ async def test_verify_email_add_token(
     await client.post(
         "/users/2fa/totp/verify", json={"code": totp_code, "password": static_data.USER_PWD}, headers=limited_headers
     )
-    headers = {"Authorization": f"Bearer {token}"}
     await client.patch(f"/users/{limited_user['id']}", json={"is_verified": False}, headers=headers)
     assert await verify(limited_user) is None
     assert await verify(user) is None

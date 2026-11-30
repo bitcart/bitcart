@@ -220,8 +220,14 @@ async def test_correct_code_resets_the_limit(
 
 
 async def test_user_is_emailed_about_repeated_wrong_codes_once_an_hour(
-    client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock, sent_emails: AsyncMock, redis: Redis
+    app: FastAPI,
+    client: TestClient,
+    limited_user: dict[str, Any],
+    totp_clock: TOTPClock,
+    sent_emails: AsyncMock,
+    redis: Redis,
 ) -> None:
+    await update_user(app, limited_user["id"], is_verified=True)
     await enable_totp(client, limited_user, totp_clock)
     for _ in range(TFA_ALERT_MIN_ATTEMPTS - 1):
         await send_code(client, await log_in(client, limited_user), WRONG_CODE)
@@ -336,9 +342,22 @@ async def test_adding_a_second_factor_requires_password(
         assert (await client.post("/users/2fa/fido2/register/begin", json=body, headers=headers)).status_code == status
 
 
-async def test_totp_disable_requires_password(
-    client: TestClient, user: dict[str, Any], token: str, totp_clock: TOTPClock, sent_emails: AsyncMock
+async def test_second_factor_needs_a_verified_email(
+    app: FastAPI, client: TestClient, limited_user: dict[str, Any], sent_emails: AsyncMock
 ) -> None:
+    token = (await create_token(client, limited_user, permissions=["full_control"]))["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    body = {"auth_host": AUTH_HOST, "password": static_data.USER_PWD}
+    for status in (403, 200):
+        assert (await client.get("/users/2fa/totp/setup", headers=headers)).status_code == status
+        assert (await client.post("/users/2fa/fido2/register/begin", json=body, headers=headers)).status_code == status
+        await update_user(app, limited_user["id"], is_verified=True)
+
+
+async def test_totp_disable_requires_password(
+    app: FastAPI, client: TestClient, user: dict[str, Any], token: str, totp_clock: TOTPClock, sent_emails: AsyncMock
+) -> None:
+    await update_user(app, user["id"], is_verified=True)
     headers = {"Authorization": f"Bearer {token}"}
     body = {"password": static_data.USER_PWD}
     assert (await client.post("/users/2fa/disable", json=body, headers=headers)).status_code == 422
@@ -379,8 +398,9 @@ async def test_reset_without_second_factor(
 
 
 async def test_superuser_reset_with_totp(
-    client: TestClient, user: dict[str, Any], totp_clock: TOTPClock, email_codes: list[str]
+    app: FastAPI, client: TestClient, user: dict[str, Any], totp_clock: TOTPClock, email_codes: list[str]
 ) -> None:
+    await update_user(app, user["id"], is_verified=True)
     await enable_totp(client, user, totp_clock)
     code = await request_reset(client, user, email_codes)
     resp = await finalize_reset(client, code)
@@ -410,8 +430,9 @@ async def test_reset_with_fido2(client: TestClient, user: dict[str, Any], app: F
 
 
 async def test_reset_code_dies_on_the_fifth_wrong_code(
-    client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock, email_codes: list[str]
+    app: FastAPI, client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock, email_codes: list[str]
 ) -> None:
+    await update_user(app, limited_user["id"], is_verified=True)
     await enable_totp(client, limited_user, totp_clock)
     code = await request_reset(client, limited_user, email_codes)
     for _ in range(TFA_PENDING_MAX_ATTEMPTS):

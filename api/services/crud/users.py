@@ -269,7 +269,7 @@ class UserService(CRUDService[models.User]):
         return True
 
     async def finalize_email_verification(
-        self, code: str, add_token: bool = False, client_ip: str = "unknown"
+        self, code: str, add_token: bool = False, client_ip: str = "unknown", password: str = ""
     ) -> dict[str, Any]:
         await self.check_rate_limit(
             f"{VERIFY_REDIS_KEY}:rate:{client_ip}",
@@ -287,13 +287,24 @@ class UserService(CRUDService[models.User]):
             raise HTTPException(422, "User is already verified")
         user.is_verified = True
         response: dict[str, Any] = {"success": True, "token": None}
-        if add_token and self.can_get_token_by_email(user):
+        if (
+            add_token
+            and self.can_get_token_by_email(user)
+            and self.password_hasher.verify_password(password, user.hashed_password)
+        ):
             token = await self.token_service.create(CreateDBToken(permissions=["full_control"], user_id=user.id))
             response["token"] = token.id
         return response
 
-    @staticmethod
-    def get_totp_setup(user: models.User) -> TOTPSetup:
+    async def require_verified_email(self, user: models.User) -> None:
+        if user.is_verified:
+            return
+        policy = await self.setting_service.get_setting(Policy)
+        if self.email_service.is_enabled(policy.email_settings):
+            raise HTTPException(403, "Verify your email before setting up two-factor authentication")
+
+    async def get_totp_setup(self, user: models.User) -> TOTPSetup:
+        await self.require_verified_email(user)
         if user.tfa_enabled:
             raise HTTPException(422, "Two-factor authentication is already enabled")
         return TOTPSetup(key=user.totp_key, url=user.totp_url)
@@ -315,6 +326,7 @@ class UserService(CRUDService[models.User]):
         return True
 
     async def register_fido2_begin(self, user: models.User, auth_data: LoginFIDOData) -> dict[str, Any]:
+        await self.require_verified_email(user)
         existing_credentials = [AttestedCredentialData(bytes.fromhex(x["device_data"])) for x in user.fido2_devices]
         options, state = Fido2Server(PublicKeyCredentialRpEntity(name="Bitcart", id=auth_data.auth_host)).register_begin(
             PublicKeyCredentialUserEntity(

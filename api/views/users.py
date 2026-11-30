@@ -118,7 +118,7 @@ async def finalize_email_verification(
     add_token: bool = Query(False),
 ) -> Any:
     client_ip = utils.routing.get_client_ip(request) or "unknown"
-    return await user_service.finalize_email_verification(data.code, add_token, client_ip)
+    return await user_service.finalize_email_verification(data.code, add_token, client_ip, data.password)
 
 
 def require_current_password(password_hasher: PasswordHasherProtocol, user: models.User, password: str) -> None:
@@ -140,9 +140,10 @@ async def change_password(
 
 @router.get("/2fa/totp/setup", response_model=TOTPSetup, description="Get the TOTP secret to set up two-factor authentication")
 async def get_totp_setup(
+    user_service: FromDishka[UserService],
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
 ) -> Any:
-    return UserService.get_totp_setup(user)
+    return await user_service.get_totp_setup(user)
 
 
 @router.post("/2fa/totp/verify")
