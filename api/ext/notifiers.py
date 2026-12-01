@@ -1,8 +1,18 @@
 from typing import Any
 
-from apprise import Apprise
+from apprise import Apprise, AppriseAsset
+from apprise.manager_plugins import NotificationManager
 
+ALLOWED_SCHEMAS = ["tgram", "discord", "slack", "pover", "spush", "matrix"]
+EMAIL_PROVIDER = "E-Mail"
+FIXED_PARAMS = {"matrix": {"schema": "matrixs", "host": "matrix.org", "mode": "off"}}
+HIDDEN_PARAMS = {"matrix": {"port", "path", *FIXED_PARAMS["matrix"]}}
 USELESS_PARAMS = ["rto", "cto", "overflow", "verify", "emojis", "image"]
+FILE_LOADING_PARAMS = ["template"]
+UNSAFE_PARAMS = ["redirect", *FILE_LOADING_PARAMS]
+ASSET = AppriseAsset(http_redirects=False)
+
+NotificationManager().enable_only(*ALLOWED_SCHEMAS)
 
 
 def all_notifers() -> list[dict[str, Any]]:
@@ -18,6 +28,26 @@ def merge_details(schema: dict[str, Any]) -> dict[str, Any]:
     a = schema["details"]["args"]
     a.update(schema["details"]["tokens"])
     return a
+
+
+def get_schema_name(schema: dict[str, Any]) -> str:
+    return schema["details"]["tokens"]["schema"]["values"][0]
+
+
+def get_hidden_params(schema: dict[str, Any]) -> set[str]:
+    return HIDDEN_PARAMS.get(get_schema_name(schema), set())
+
+
+def get_destination_error(schema: dict[str, Any], data: dict[str, Any]) -> str | None:
+    fixed = FIXED_PARAMS.get(get_schema_name(schema))
+    if fixed is None or str(data.get("host") or fixed["host"]) == fixed["host"]:
+        return None
+    return f"{schema['service_name']} can only send to {fixed['host']}"
+
+
+def get_safe_data(schema: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    supported = merge_details(schema).keys() - {*USELESS_PARAMS, *UNSAFE_PARAMS} - get_hidden_params(schema)
+    return {key: value for key, value in data.items() if key in supported}
 
 
 def prepare_param(kv: tuple[str, Any], need_required: bool) -> str | dict[str, Any]:
@@ -46,6 +76,8 @@ def get_params(schema: dict[str, Any], need_required: bool = False) -> list[str 
                 and "alias_of" not in kv[1]
                 and kv[0] not in in_group
                 and kv[0] not in USELESS_PARAMS
+                and kv[0] not in UNSAFE_PARAMS
+                and kv[0] not in get_hidden_params(schema)
             ),
             merge_details(schema).items(),
         )

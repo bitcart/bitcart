@@ -29,6 +29,7 @@ from api.schemas.policies import Policy
 from api.services.crud.repositories import UserRepository
 from api.services.email import EmailService, Mailer
 from api.services.ipn_sender import IPNSender
+from api.services.notification_manager import NotificationManager
 from api.services.outbound import OutboundService
 from api.services.payment_processor import PaymentProcessor
 from api.services.plugin_registry import PluginRegistry
@@ -36,6 +37,7 @@ from api.services.settings import SettingService
 from tests.helper import (
     allow_outbound,
     create_invoice,
+    create_notification,
     create_product,
     create_store,
     create_token,
@@ -462,3 +464,21 @@ async def test_smtp_keeps_the_hostname_for_tls() -> None:
     assert not await store_mailer(smtp_settings("localhost", port, "ssl/tls"), ["localhost"]).check_ping()
     server.close()
     assert server_names == ["localhost"]
+
+
+async def test_email_notifications_go_to_the_owner_through_store_email(
+    app: FastAPI, client: TestClient, token: str, smtp_server: FakeSMTPServer, mocker: pytest_mock.MockerFixture
+) -> None:
+    me = (await client.get("/users/me", headers=auth(token))).json()
+    notification = await create_notification(client, token, provider="E-Mail")
+    assert not (await client.get(f"/notifications/{notification['id']}", headers=auth(token))).json()["error"]
+    email_settings = smtp_settings("localhost", smtp_server.port).model_dump()
+    store = await create_store(client, token, {"email_settings": email_settings, "notifications": [notification["id"]]})
+    manager = await app.state.dishka_container.get(NotificationManager)
+    send = mocker.spy(Mailer, "send")
+    assert (await manager.notify(models.Store(id=store["id"]), "Text")).failed == 1
+    assert smtp_server.commands == []
+    await set_owner_hosts(client, token, me["id"], [f"localhost:{smtp_server.port}"])
+    assert (await manager.notify(models.Store(id=store["id"]), "Text")).ok
+    assert "DATA" in smtp_server.commands
+    assert send.call_args.args[1:] == (me["email"], f"Notification from {store['name']}", "Text")

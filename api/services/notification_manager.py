@@ -7,11 +7,24 @@ from typing import Any, cast
 
 import apprise
 from dishka import AsyncContainer, Scope
+from sqlalchemy.orm import selectinload
 
 from api import models, utils
-from api.ext.notifiers import all_notifers, get_notifier, get_params
+from api.exceptions import EmailSendError
+from api.ext.notifiers import (
+    ASSET,
+    EMAIL_PROVIDER,
+    FIXED_PARAMS,
+    all_notifers,
+    get_destination_error,
+    get_notifier,
+    get_params,
+    get_safe_data,
+)
 from api.logging import get_logger
+from api.services.crud.repositories import StoreRepository
 from api.services.crud.stores import StoreService
+from api.services.email import EmailService
 
 logger = get_logger(__name__)
 
@@ -51,8 +64,9 @@ class NotifyResult:
 
 
 class NotificationManager:
-    def __init__(self, container: AsyncContainer) -> None:
+    def __init__(self, container: AsyncContainer, email_service: EmailService) -> None:
         self.container = container
+        self.email_service = email_service
         self.load_notification_providers()
 
     def load_notification_providers(self) -> None:
@@ -63,6 +77,7 @@ class NotificationManager:
                 "required": get_params(notifier, need_required=True),
                 "setup_url": notifier["setup_url"],
             }
+        self.notifiers[EMAIL_PROVIDER] = {"properties": [], "required": [], "setup_url": ""}
 
     # Apply common type conversions which aren't user errors
     @staticmethod
@@ -85,17 +100,26 @@ class NotificationManager:
         result = NotifyResult()
         async with self.container(scope=Scope.REQUEST) as container:
             store_service = await container.get(StoreService)
-            store = await store_service.get(store.id)
+            store = await store_service.get(store.id, load=[*StoreRepository.LOAD_OPTIONS, selectinload(models.Store.user)])
         for db_provider in store.notifications:
+            if db_provider.provider == EMAIL_PROVIDER:
+                await self.email_owner(store, text, result)
+                continue
             provider_schema = get_notifier(db_provider.provider)
             if provider_schema is None:
                 logger.error(f"Unknown notification provider {db_provider.provider} for store {store.id}")
                 result.failed += 1
                 result.errors.append(Exception(f"Unknown notification provider: {db_provider.provider}"))
                 continue
-            data = self.validate_data(provider_schema, db_provider.data)
+            if destination_error := get_destination_error(provider_schema, db_provider.data):
+                logger.error(f"Notification provider {db_provider.id} of store {store.id}: {destination_error}")
+                result.failed += 1
+                result.errors.append(Exception(destination_error))
+                continue
+            data = self.validate_data(provider_schema, get_safe_data(provider_schema, db_provider.data))
+            data |= FIXED_PARAMS.get(data["schema"], {})
             try:
-                provider = apprise.Apprise.instantiate(data, suppress_exceptions=False)
+                provider = apprise.Apprise.instantiate(data, asset=ASSET, suppress_exceptions=False)
             except Exception as e:
                 logger.error(f"Failed to instantiate provider {db_provider.provider}: {e}")
                 result.failed += 1
@@ -114,3 +138,15 @@ class NotificationManager:
                         f"Failed to send notification via {db_provider.provider} for store {store.id}:\n{error_message}"
                     )
         return result
+
+    async def email_owner(self, store: models.Store, text: str, result: NotifyResult) -> None:
+        try:
+            if store.user is None:
+                raise EmailSendError("Store has no owner to email")
+            mailer = self.email_service.for_store(store, store.user.allowed_internal_hosts)
+            await mailer.send(store.user.email, f"Notification from {store.name}", text)
+            result.sent += 1
+        except EmailSendError as e:
+            logger.error(f"Failed to email notification for store {store.id}: {e}")
+            result.failed += 1
+            result.errors.append(e)
