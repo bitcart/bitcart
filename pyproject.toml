@@ -54,6 +54,7 @@ web = [
     "structlog>=24.4.0",
     "taskiq>=0.11.18",
     "taskiq-redis>=1.1.0",
+    "typer>=0.29.2",
     "uvicorn[standard]>=0.34.0",
 ]
 otel = [
