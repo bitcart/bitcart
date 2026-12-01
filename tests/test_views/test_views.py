@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any, cast
 from unittest import mock
 
 import paramiko
-import pyotp
 import pytest
 import pytest_mock
 from bitcart import BTC, LTC  # type: ignore
@@ -63,6 +62,7 @@ from api.services.wallet_data import WalletDataService
 from api.settings import Settings
 from api.templates import RenderResult, TemplateManager
 from api.types import Quotes, TasksBroker
+from tests.conftest import TOTPClock
 from tests.fixtures import static_data
 from tests.helper import (
     create_discount,
@@ -74,6 +74,7 @@ from tests.helper import (
     create_user,
     create_wallet,
     enabled_logs,
+    get_totp_key,
     make_client,
 )
 
@@ -687,7 +688,10 @@ async def test_policies(client: TestClient, token: str) -> None:
         "captcha_type": CaptchaType.NONE,
         "global_templates": {
             "forgotpassword": "",
+            "security_change": "",
+            "superuser_password_reset": "",
             "syncinfo": "",
+            "wrong_tfa_code": "",
             "verifyemail": "",
         },
         "explorer_urls": {
@@ -722,7 +726,10 @@ async def test_policies(client: TestClient, token: str) -> None:
         "captcha_type": CaptchaType.NONE,
         "global_templates": {
             "forgotpassword": "",
+            "security_change": "",
+            "superuser_password_reset": "",
             "syncinfo": "",
+            "wrong_tfa_code": "",
             "verifyemail": "",
         },
         "explorer_urls": {
@@ -751,7 +758,10 @@ async def test_policies(client: TestClient, token: str) -> None:
         "captcha_type": CaptchaType.NONE,
         "global_templates": {
             "forgotpassword": "",
+            "security_change": "",
+            "superuser_password_reset": "",
             "syncinfo": "",
+            "wrong_tfa_code": "",
             "verifyemail": "",
         },
         "explorer_urls": {
@@ -785,7 +795,10 @@ async def test_policies(client: TestClient, token: str) -> None:
         "captcha_type": CaptchaType.NONE,
         "global_templates": {
             "forgotpassword": "",
+            "security_change": "",
+            "superuser_password_reset": "",
             "syncinfo": "",
+            "wrong_tfa_code": "",
             "verifyemail": "",
         },
         "explorer_urls": {
@@ -2882,7 +2895,8 @@ async def test_invoice_restrictions_apply_to_non_owners(
     shorter = {"price": 1, "store_id": store["id"], "expiration": store_expiration - 5}
     for headers in (None, outsider):
         assert (await client.post("/invoices", json=longer, headers=headers)).json()["expiration"] == store_expiration
-    assert (await client.post("/invoices", json=shorter)).json()["expiration"] == store_expiration - 5
+        assert (await client.post("/invoices", json=shorter, headers=headers)).json()["expiration"] == store_expiration
+    assert (await client.post("/invoices", json=shorter, headers=owner)).json()["expiration"] == store_expiration - 5
     assert (await client.post("/invoices", json=longer, headers=owner)).json()["expiration"] == store_expiration * 40
     await client.patch(
         f"/stores/{store['id']}/checkout_settings", json={"allow_anonymous_invoice_creation": False}, headers=owner
@@ -3025,39 +3039,6 @@ async def test_ping_server_mail(client: TestClient, token: str) -> None:
     assert not resp.json()
 
 
-async def test_password_reset(client: TestClient, user: dict[str, Any], token: str, mocker: pytest_mock.MockerFixture) -> None:
-    auth_code = None
-
-    def func(url: str, code: str) -> None:
-        nonlocal auth_code
-        auth_code = code
-
-    mocker.patch("api.services.email.EmailService.is_enabled", return_value=True)
-    mocker.patch("api.services.email.Mailer.send")
-    mocker.patch("api.utils.routing.get_redirect_url", side_effect=func)
-    assert (
-        await client.post(
-            "/users/reset_password", json={"email": "notexisting@bitcart.test", "next_url": "https://example.com"}
-        )
-    ).status_code == 200
-    assert (
-        await client.post("/users/reset_password", json={"email": user["email"], "next_url": "https://example.com"})
-    ).status_code == 200
-    assert auth_code is not None
-    assert (
-        await client.post("/users/reset_password/finalize", json={"code": "notexisting", "password": "12345678"})
-    ).status_code == 422
-    assert (
-        await client.post("/users/reset_password/finalize", json={"code": auth_code, "password": "12345678"})
-    ).status_code == 200
-    assert (
-        await client.post("/users/reset_password/finalize", json={"code": auth_code, "password": "12345678"})
-    ).status_code == 422
-    assert (await client.get("/users/me", headers={"Authorization": f"Bearer {token}"})).status_code == 401
-    assert (await client.post("/token", json={"email": user["email"], "password": static_data.USER_PWD})).status_code == 401
-    assert (await client.post("/token", json={"email": user["email"], "password": "12345678"})).status_code == 200
-
-
 async def test_products_quantity_management(client: TestClient, token: str, store: dict[str, Any]) -> None:
     store_id = store["id"]
     product1 = await create_product(client, token, store_id=store_id, quantity=-1)
@@ -3098,14 +3079,19 @@ async def test_configurator_dns_resolve_hides_internal_names(client: TestClient)
     assert (await client.get("/configurator/dns-resolve", params={"name": PUBLIC_HOST})).json() is True
 
 
-async def test_tfa_flow(client: TestClient, user: dict[str, Any], token: str) -> None:
+async def test_tfa_flow(client: TestClient, user: dict[str, Any], token: str, totp_clock: TOTPClock) -> None:
     original_token = token
+    totp_key = await get_totp_key(client, token)
     assert (
-        await client.post("/users/2fa/totp/verify", json={"code": "wrong"}, headers={"Authorization": f"Bearer {token}"})
+        await client.post(
+            "/users/2fa/totp/verify",
+            json={"code": "wrong", "password": static_data.USER_PWD},
+            headers={"Authorization": f"Bearer {token}"},
+        )
     ).status_code == 422
     resp = await client.post(
         "/users/2fa/totp/verify",
-        json={"code": pyotp.TOTP(user["totp_key"]).now()},
+        json={"code": totp_clock.code(totp_key), "password": static_data.USER_PWD},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200
@@ -3115,21 +3101,19 @@ async def test_tfa_flow(client: TestClient, user: dict[str, Any], token: str) ->
     assert response_token["tfa_required"] is True
     assert response_token["tfa_types"] == ["totp"]
     assert (
-        await client.post("/token/2fa/totp", json={"token": "wrong", "code": pyotp.TOTP(user["totp_key"]).now()})
+        await client.post("/token/2fa/totp", json={"token": "wrong", "code": totp_clock.code(totp_key)})
     ).status_code == 422
     assert (
         await client.post("/token/2fa/totp", json={"token": response_token["tfa_code"], "code": "wrong"})
     ).status_code == 422
     resp = await client.post(
-        "/token/2fa/totp", json={"token": response_token["tfa_code"], "code": pyotp.TOTP(user["totp_key"]).now()}
+        "/token/2fa/totp", json={"token": response_token["tfa_code"], "code": totp_clock.next_code(totp_key)}
     )
     assert resp.status_code == 200
     assert resp.json()["tfa_required"] is False
     assert len(resp.json()["access_token"]) == len(original_token)
     assert (
-        await client.post(
-            "/token/2fa/totp", json={"token": response_token["tfa_code"], "code": pyotp.TOTP(user["totp_key"]).now()}
-        )
+        await client.post("/token/2fa/totp", json={"token": response_token["tfa_code"], "code": totp_clock.code(totp_key)})
     ).status_code == 422
     response_token = (await client.post("/token", json={"email": user["email"], "password": static_data.USER_PWD})).json()
     assert (
@@ -3138,7 +3122,10 @@ async def test_tfa_flow(client: TestClient, user: dict[str, Any], token: str) ->
     assert (
         await client.post("/token/2fa/totp", json={"token": response_token["tfa_code"], "code": recovery_code})
     ).status_code == 422
-    assert (await client.post("/users/2fa/disable", headers={"Authorization": f"Bearer {original_token}"})).status_code == 200
+    resp = await client.post(
+        "/users/2fa/disable", json={"password": static_data.USER_PWD}, headers={"Authorization": f"Bearer {original_token}"}
+    )
+    assert resp.status_code == 200
     assert (await client.post("/token", json={"email": user["email"], "password": static_data.USER_PWD})).json()[
         "tfa_required"
     ] is False
@@ -3587,47 +3574,65 @@ async def test_create_user_requires_server_management_token(client: TestClient, 
     assert resp.json()["is_superuser"] is True
 
 
-async def test_totp_login_requires_totp_enabled(client: TestClient, user: dict[str, Any], token: str, app: FastAPI) -> None:
+async def test_totp_login_requires_totp_enabled(
+    client: TestClient, user: dict[str, Any], token: str, app: FastAPI, totp_clock: TOTPClock
+) -> None:
     headers = {"Authorization": f"Bearer {token}"}
     recovery_codes = (
-        await client.post("/users/2fa/totp/verify", json={"code": pyotp.TOTP(user["totp_key"]).now()}, headers=headers)
+        await client.post(
+            "/users/2fa/totp/verify",
+            json={"code": totp_clock.code(await get_totp_key(client, token)), "password": static_data.USER_PWD},
+            headers=headers,
+        )
     ).json()
-    assert (await client.post("/users/2fa/disable", headers=headers)).status_code == 200
-    new_totp_key = (await client.get("/users/me", headers=headers)).json()["totp_key"]
+    resp = await client.post("/users/2fa/disable", json={"password": static_data.USER_PWD}, headers=headers)
+    assert resp.status_code == 200
+    new_totp_key = await get_totp_key(client, token)
     async with app.state.dishka_container(scope=Scope.SESSION) as container:
         user_service = await container.get(UserService)
         (await user_service.get(user["id"])).update(fido2_devices=[{"name": "key", "id": "device", "device_data": "00"}])
     login = (await client.post("/token", json={"email": user["email"], "password": static_data.USER_PWD})).json()
     assert login["tfa_types"] == ["fido2"]
     tfa_code = login["tfa_code"]
-    for code in (pyotp.TOTP(new_totp_key).now(), recovery_codes[0]):
+    for code in (totp_clock.code(new_totp_key), recovery_codes[0]):
         resp = await client.post("/token/2fa/totp", json={"token": tfa_code, "code": code})
         assert resp.status_code == 422
 
 
 async def test_verify_email_add_token(
-    client: TestClient, user: dict[str, Any], token: str, mocker: pytest_mock.MockerFixture
+    client: TestClient,
+    user: dict[str, Any],
+    token: str,
+    limited_user: dict[str, Any],
+    mocker: pytest_mock.MockerFixture,
+    totp_clock: TOTPClock,
 ) -> None:
     auth_codes: list[str] = []
     mocker.patch("api.services.email.EmailService.is_enabled", return_value=True)
     mocker.patch("api.services.email.Mailer.send")
     mocker.patch("api.utils.routing.get_redirect_url", side_effect=lambda url, code: auth_codes.append(code))
 
-    async def verify() -> str | None:
-        await client.post("/users/verify", json={"email": user["email"]})
-        resp = await client.post("/users/verify/finalize?add_token=true", json={"code": auth_codes[-1]})
+    async def verify(verified_user: dict[str, Any], password: str = static_data.USER_PWD) -> str | None:
+        await client.post("/users/verify", json={"email": verified_user["email"]})
+        body = {"code": auth_codes[-1], "password": password}
+        resp = await client.post("/users/verify/finalize?add_token=true", json=body)
         assert resp.status_code == 200
         return resp.json()["token"]
 
-    new_token = await verify()
-    assert new_token is not None
-    assert (await client.get("/token/current", headers={"Authorization": f"Bearer {new_token}"})).json()["permissions"] == [
-        "full_control"
-    ]
     headers = {"Authorization": f"Bearer {token}"}
-    await client.post("/users/2fa/totp/verify", json={"code": pyotp.TOTP(user["totp_key"]).now()}, headers=headers)
-    await client.patch(f"/users/{user['id']}", json={"is_verified": False}, headers=headers)
-    assert await verify() is None
+    assert await verify(limited_user, password="wrong") is None
+    await client.patch(f"/users/{limited_user['id']}", json={"is_verified": False}, headers=headers)
+    new_token = await verify(limited_user)
+    assert new_token is not None
+    limited_headers = {"Authorization": f"Bearer {new_token}"}
+    assert (await client.get("/token/current", headers=limited_headers)).json()["permissions"] == ["full_control"]
+    totp_code = totp_clock.code(await get_totp_key(client, new_token))
+    await client.post(
+        "/users/2fa/totp/verify", json={"code": totp_code, "password": static_data.USER_PWD}, headers=limited_headers
+    )
+    await client.patch(f"/users/{limited_user['id']}", json={"is_verified": False}, headers=headers)
+    assert await verify(limited_user) is None
+    assert await verify(user) is None
 
 
 async def test_download_url_is_private(client: TestClient, token: str, store: dict[str, Any]) -> None:

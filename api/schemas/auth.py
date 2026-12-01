@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import EmailStr
 
 from api.schemas.base import Schema
@@ -36,10 +38,22 @@ class RegisterFidoData(Schema):
     name: str
 
 
+class RegisterFIDO2Begin(LoginFIDOData):
+    password: str
+
+
+class EnableTOTP(VerifyTOTP):
+    password: str
+
+
 class ChangePassword(Schema):
     old_password: str
     password: str
     logout_all: bool = False
+
+
+class ConfirmPassword(Schema):
+    password: str
 
 
 class ResetPasswordData(Schema):
@@ -51,14 +65,25 @@ class VerifyEmailData(ResetPasswordData):
     pass
 
 
+class ResetPasswordFIDO2Begin(LoginFIDOData):
+    code: str
+
+
+class ResetPasswordFIDO2Credential(LoginFIDOData):
+    credential: dict[str, Any]
+
+
 class ResetPasswordFinalize(Schema):
     code: str
     password: str
     logout_all: bool = True
+    totp_code: str = ""
+    fido2: ResetPasswordFIDO2Credential | None = None
 
 
 class EmailVerifyFinalize(Schema):
     code: str
+    password: str = ""
 
 
 class EmailVerifyResponse(Schema):

@@ -71,12 +71,12 @@ async def create_token_totp_auth(token_service: FromDishka[TokenService], auth_d
 
 
 @router.post("/2fa/fido2/begin")
-async def create_token_fido2_begin(token_service: FromDishka[TokenService], auth_data: FIDO2Auth) -> Any:  # pragma: no cover
+async def create_token_fido2_begin(token_service: FromDishka[TokenService], auth_data: FIDO2Auth) -> Any:
     return await token_service.create_token_fido2_begin(auth_data)
 
 
 @router.post("/2fa/fido2/complete")
-async def create_token_fido2_complete(token_service: FromDishka[TokenService], request: Request) -> Any:  # pragma: no cover
+async def create_token_fido2_complete(token_service: FromDishka[TokenService], request: Request) -> Any:
     return await token_service.create_token_fido2_complete(request)
 
 

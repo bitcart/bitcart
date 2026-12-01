@@ -27,13 +27,16 @@ from api.schemas.configurator import ConfiguratorSSHSettings
 from api.schemas.misc import EmailSettings
 from api.schemas.policies import Policy
 from api.services.crud.repositories import UserRepository
+from api.services.crud.users import UserService
 from api.services.email import EmailService, Mailer
 from api.services.ipn_sender import IPNSender
 from api.services.notification_manager import NotificationManager
 from api.services.outbound import OutboundService
 from api.services.payment_processor import PaymentProcessor
 from api.services.plugin_registry import PluginRegistry
+from api.services.security_alerts import SecurityAlertService
 from api.services.settings import SettingService
+from api.services.template_alerts import TemplateAlertService
 from tests.helper import (
     allow_outbound,
     create_invoice,
@@ -324,6 +327,29 @@ async def test_server_email_does_not_need_allowed_hosts(client: TestClient, toke
     await client.post("/manage/policies", json={"email_settings": email_settings}, headers=headers)
     assert (await client.get("/manage/testping", headers=headers)).json() is True
     assert (await client.get(f"/stores/{store['id']}/ping", headers=headers)).json() is False
+
+
+async def test_server_and_store_alerts_use_their_own_email_rules(
+    client: TestClient, token: str, smtp_server: FakeSMTPServer, app: FastAPI
+) -> None:
+    email_settings = smtp_settings("localhost", smtp_server.port).model_dump()
+    store = await create_store(client, token, {"email_settings": email_settings})
+    await client.post("/manage/policies", json={"email_settings": email_settings}, headers=auth(token))
+    async with app.state.dishka_container(scope=Scope.REQUEST) as container:
+        template_alerts = await container.get(TemplateAlertService)
+        security_alerts = await container.get(SecurityAlertService)
+        user_service = await container.get(UserService)
+        user = await user_service.get(store["user_id"])
+        await template_alerts.send(store["id"], "text")
+        assert smtp_server.commands == []
+        for send in (
+            template_alerts.send(None, "text"),
+            security_alerts.password_changed(user),
+            user_service.send_verification_email(user),
+        ):
+            smtp_server.commands.clear()
+            await send
+            assert "DATA" in smtp_server.commands
 
 
 async def test_server_email_times_out(mocker: pytest_mock.MockerFixture) -> None:

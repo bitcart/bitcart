@@ -10,15 +10,25 @@ from api.exceptions import EmailSendError
 from api.logging import get_exception_message, get_logger
 from api.schemas.auth import (
     ChangePassword,
+    ConfirmPassword,
     EmailVerifyFinalize,
     EmailVerifyResponse,
-    LoginFIDOData,
+    EnableTOTP,
+    RegisterFIDO2Begin,
     ResetPasswordData,
+    ResetPasswordFIDO2Begin,
     ResetPasswordFinalize,
     VerifyEmailData,
-    VerifyTOTP,
 )
-from api.schemas.users import CreateUser, DisplayUser, DisplayUserWithToken, ManagedUser, UpdateUser, UserPreferences
+from api.schemas.users import (
+    CreateUser,
+    DisplayUser,
+    DisplayUserWithToken,
+    ManagedUser,
+    TOTPSetup,
+    UpdateUser,
+    UserPreferences,
+)
 from api.services.auth import AuthService
 from api.services.crud.users import UserService
 from api.types import PasswordHasherProtocol
@@ -65,6 +75,18 @@ async def finalize_password_reset(request: Request, user_service: FromDishka[Use
     return await user_service.finalize_password_reset(data.code, data, client_ip)
 
 
+@router.post(
+    "/reset_password/fido2/begin",
+    response_model=dict[str, Any],
+    description="Start confirming a password reset with a security key",
+)
+async def begin_password_reset_fido2(
+    request: Request, user_service: FromDishka[UserService], data: ResetPasswordFIDO2Begin
+) -> Any:
+    client_ip = utils.routing.get_client_ip(request) or "unknown"
+    return await user_service.begin_password_reset_fido2(data, client_ip)
+
+
 @router.post("/verify")
 async def send_verification_email(
     request: Request,
@@ -99,7 +121,12 @@ async def finalize_email_verification(
     add_token: bool = Query(False),
 ) -> Any:
     client_ip = utils.routing.get_client_ip(request) or "unknown"
-    return await user_service.finalize_email_verification(data.code, add_token, client_ip)
+    return await user_service.finalize_email_verification(data.code, add_token, client_ip, data.password)
+
+
+def require_current_password(password_hasher: PasswordHasherProtocol, user: models.User, password: str) -> None:
+    if not password_hasher.verify_password(password, user.hashed_password):
+        raise HTTPException(422, "Invalid password")
 
 
 @router.post("/password")
@@ -109,35 +136,49 @@ async def change_password(
     data: ChangePassword,
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
 ) -> Any:
-    if not password_hasher.verify_password(data.old_password, user.hashed_password):
-        raise HTTPException(422, "Invalid password")
+    require_current_password(password_hasher, user, data.old_password)
     await user_service.change_password(user, data.password, data.logout_all)
     return True
 
 
-@router.post("/2fa/totp/verify")
-async def verify_totp(
+@router.get("/2fa/totp/setup", response_model=TOTPSetup, description="Get the TOTP secret to set up two-factor authentication")
+async def get_totp_setup(
     user_service: FromDishka[UserService],
-    token_data: VerifyTOTP,
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
 ) -> Any:
-    return await user_service.verify_totp(user, token_data.code)
+    return await user_service.get_totp_setup(user)
+
+
+@router.post("/2fa/totp/verify")
+async def verify_totp(
+    password_hasher: FromDishka[PasswordHasherProtocol],
+    user_service: FromDishka[UserService],
+    data: EnableTOTP,
+    user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
+) -> Any:
+    require_current_password(password_hasher, user, data.password)
+    return await user_service.verify_totp(user, data.code)
 
 
 @router.post("/2fa/disable")
 async def disable_totp(
+    password_hasher: FromDishka[PasswordHasherProtocol],
     user_service: FromDishka[UserService],
+    data: ConfirmPassword,
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
 ) -> Any:
+    require_current_password(password_hasher, user, data.password)
     return await user_service.disable_totp(user)
 
 
 @router.post("/2fa/fido2/register/begin")
 async def register_fido2(
+    password_hasher: FromDishka[PasswordHasherProtocol],
     user_service: FromDishka[UserService],
-    auth_data: LoginFIDOData,
+    auth_data: RegisterFIDO2Begin,
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
-) -> Any:  # pragma: no cover
+) -> Any:
+    require_current_password(password_hasher, user, auth_data.password)
     return await user_service.register_fido2_begin(user, auth_data)
 
 
@@ -146,16 +187,19 @@ async def fido2_complete_registration(
     user_service: FromDishka[UserService],
     request: Request,
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
-) -> Any:  # pragma: no cover
+) -> Any:
     return await user_service.fido2_complete_registration(user, request)
 
 
 @router.delete("/2fa/fido2/{device_id}")
 async def fido2_delete_device(
+    password_hasher: FromDishka[PasswordHasherProtocol],
     user_service: FromDishka[UserService],
     device_id: str,
+    data: ConfirmPassword,
     user: models.User = Security(utils.authorization.auth_dependency, scopes=[AuthScopes.TOKEN_MANAGEMENT]),
-) -> Any:  # pragma: no cover
+) -> Any:
+    require_current_password(password_hasher, user, data.password)
     return await user_service.fido2_delete_device(user, device_id)
 
 

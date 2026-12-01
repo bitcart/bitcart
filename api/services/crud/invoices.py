@@ -234,9 +234,8 @@ class InvoiceService(CRUDService[models.Invoice]):
             raise HTTPException(422, "No wallet linked")
         wallet_ids = payment_methods if payment_methods is not None else [x.id for x in store.wallets]
         data["payment_methods"] = wallet_ids
-        data["expiration"] = data["expiration"] or store.checkout_settings.expiration
-        if not is_store_admin:
-            data["expiration"] = min(data["expiration"], store.checkout_settings.expiration)
+        if not is_store_admin or not data["expiration"]:
+            data["expiration"] = store.checkout_settings.expiration
         data["currency"] = self.resolve_currency(data["currency"], store)
         promocode = data.get("promocode")
         if products:

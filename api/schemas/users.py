@@ -41,8 +41,6 @@ class InfoUser(MetadataOutput, BaseUser):
     id: str
     is_verified: bool
     is_enabled: bool
-    totp_key: str
-    totp_url: str
     tfa_enabled: bool
     fido2_devices: list[dict[str, Any]]
 
@@ -53,6 +51,11 @@ class DisplayUser(InfoUser, TimestampedSchema):
 
 class ManagedUser(DisplayUser):
     allowed_internal_hosts: list[str]
+
+
+class TOTPSetup(Schema):
+    key: str
+    url: str
 
 
 class DisplayUserWithToken(DisplayUser):
