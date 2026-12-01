@@ -12,7 +12,7 @@ import email_validator
 import pyotp
 import pytest
 import pytest_mock
-from dishka import Provider, Scope, decorate, from_context, provide
+from dishka import AsyncContainer, Provider, Scope, decorate, from_context, provide
 from fastapi import FastAPI
 from filelock import FileLock
 from httpx import AsyncClient
@@ -91,7 +91,7 @@ WorkerId = NewType("WorkerId", str)
 
 
 class TestingProvider(Provider):
-    worker_id = from_context(provides=WorkerId, scope=Scope.APP)
+    worker_id = from_context(provides=WorkerId, scope=Scope.RUNTIME)
 
     @provide(scope=Scope.RUNTIME)
     def get_plugin_clases(self) -> PluginObjects:
@@ -131,6 +131,17 @@ class TestingProvider(Provider):
         yield service
 
 
+def build_test_container(
+    settings: Settings, *, worker_id: str, context_overrides: dict[type[Any], Any] | None = None, **kwargs: Any
+) -> AsyncContainer:
+    return build_container(
+        settings,
+        extra_providers=(TestingProvider(),),
+        context_overrides={**(context_overrides or {}), WorkerId: worker_id},
+        **kwargs,
+    )
+
+
 async def execute_as_admin(settings: Settings, statement: str) -> None:
     engine = create_async_engine(settings, "test", dsn=settings.build_postgres_dsn(db_name="postgres"))
     async with engine.connect() as conn:
@@ -161,10 +172,10 @@ async def worker_database(settings: Settings, worker_id: str, initialize_test_da
 
 @pytest.fixture(autouse=True)
 async def configure_dishka_test_session(
-    app: FastAPI, worker_id: str, settings: Settings, worker_database: str, request: pytest.FixtureRequest
+    app: FastAPI, settings: Settings, worker_database: str, request: pytest.FixtureRequest
 ) -> AsyncIterator[None]:
     await clear_database(settings, worker_database)
-    async with app.state.dishka_container(scope=Scope.APP, context={WorkerId: worker_id}) as container:
+    async with app.state.dishka_container(scope=Scope.APP) as container:
         original_container = app.state.dishka_container
         app.state.dishka_container = container
         yield
@@ -209,10 +220,8 @@ def settings(tmp_path_factory: pytest.TempPathFactory, renderer_socket: str) -> 
 
 
 @pytest.fixture(scope="session")
-def app(settings: Settings) -> Generator[FastAPI]:
-    container = build_container(
-        settings, extra_providers=(TestingProvider(),), include_plugins=False, start_scope=Scope.RUNTIME
-    )
+def app(settings: Settings, worker_id: str) -> Generator[FastAPI]:
+    container = build_test_container(settings, worker_id=worker_id, include_plugins=False, start_scope=Scope.RUNTIME)
     app = get_app(settings)
     setup_dishka(container=container, app=app)
     configure_logging(settings=settings)

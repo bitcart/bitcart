@@ -9,8 +9,7 @@ import pytest_mock
 from typer.testing import CliRunner, Result
 
 from api.cli import app
-from api.ioc import build_container
-from tests import conftest
+from tests.conftest import build_test_container
 from tests.fixtures import static_data
 
 if TYPE_CHECKING:
@@ -20,12 +19,8 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture(autouse=True)
-def test_database(mocker: pytest_mock.MockerFixture, worker_id: str) -> None:
-    def build_test_container(*args: Any, **kwargs: Any) -> Any:
-        kwargs["context_overrides"] = {**(kwargs.get("context_overrides") or {}), conftest.WorkerId: worker_id}
-        return build_container(*args, extra_providers=(conftest.TestingProvider(),), **kwargs)
-
-    mocker.patch("api.cli.container.build_container", build_test_container)
+def cli_uses_test_providers(mocker: pytest_mock.MockerFixture, worker_id: str) -> None:
+    mocker.patch("api.cli.container.build_container", functools.partial(build_test_container, worker_id=worker_id))
 
 
 async def run_cli(*args: str, stdin: str = "") -> Result:
