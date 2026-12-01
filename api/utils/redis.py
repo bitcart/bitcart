@@ -27,10 +27,16 @@ async def publish_message(redis_pool: Redis, channel: str, message: Any) -> int:
     return await redis_pool.publish(f"channel:{channel}", json.dumps(message))
 
 
+async def count_attempt(redis_pool: Redis, rate_key: str, window: int) -> int:
+    async with redis_pool.pipeline(transaction=True) as pipe:
+        pipe.incr(rate_key)
+        pipe.expire(rate_key, window, nx=True)
+        attempts, _ = await pipe.execute()
+    return attempts
+
+
 async def check_rate_limit(redis_pool: Redis, rate_key: str, max_attempts: int, window: int, error_message: str) -> None:
-    attempts = await redis_pool.incr(rate_key)
-    if attempts == 1:
-        await redis_pool.expire(rate_key, window)
+    attempts = await count_attempt(redis_pool, rate_key, window)
     if attempts > max_attempts:
         raise HTTPException(429, error_message)
 

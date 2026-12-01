@@ -6,12 +6,13 @@ from dishka import FromDishka
 from dishka.integrations.taskiq import inject
 from taskiq import TaskiqScheduler
 from taskiq.schedule_sources import LabelScheduleSource
+from taskiq.serializers import JSONSerializer
 from taskiq_redis import ListRedisScheduleSource, RedisAsyncResultBackend
 
 from api import utils
 from api.ext.moneyformat import currency_table
 from api.logging import get_exception_message, get_logger, log_errors
-from api.redis import REDIS_MAINT_NOTIFICATIONS, Redis
+from api.redis import Redis, RedisClientName, get_redis_options
 from api.schemas.tasks import (
     AgentCallMessage,
     DeployTaskMessage,
@@ -41,26 +42,26 @@ from api.types import TasksBroker
 
 logger = get_logger(__name__)
 
+
+def create_broker(settings: Settings, queue_name: str, name: RedisClientName, results_name: RedisClientName) -> TasksBroker:
+    result_backend: RedisAsyncResultBackend[Any] = RedisAsyncResultBackend(
+        redis_url=settings.REDIS_URL,
+        keep_results=False,
+        result_ex_time=60,
+        serializer=JSONSerializer(),
+        **get_redis_options(settings, results_name),
+    )
+    return TasksBroker(url=settings.REDIS_URL, queue_name=queue_name, **get_redis_options(settings, name)).with_result_backend(
+        result_backend
+    )
+
+
 settings = Settings()
-broker = TasksBroker(url=settings.redis_url, maint_notifications_config=REDIS_MAINT_NOTIFICATIONS).with_result_backend(
-    RedisAsyncResultBackend(
-        redis_url=settings.redis_url,
-        keep_results=False,
-        result_ex_time=60,
-        maint_notifications_config=REDIS_MAINT_NOTIFICATIONS,
-    )
+broker = create_broker(settings, "taskiq", "tasks", "task-results")
+client_tasks_broker = create_broker(settings, "taskiq_client_tasks", "client-tasks", "client-task-results")
+redis_scheduler_source = ListRedisScheduleSource(
+    settings.REDIS_URL, serializer=JSONSerializer(), **get_redis_options(settings, "schedules")
 )
-client_tasks_broker = TasksBroker(
-    url=settings.redis_url, queue_name="taskiq_client_tasks", maint_notifications_config=REDIS_MAINT_NOTIFICATIONS
-).with_result_backend(
-    RedisAsyncResultBackend(
-        redis_url=settings.redis_url,
-        keep_results=False,
-        result_ex_time=60,
-        maint_notifications_config=REDIS_MAINT_NOTIFICATIONS,
-    )
-)
-redis_scheduler_source = ListRedisScheduleSource(settings.redis_url, maint_notifications_config=REDIS_MAINT_NOTIFICATIONS)
 label_scheduler_resource = LabelScheduleSource(broker)
 scheduler = TaskiqScheduler(broker, sources=[label_scheduler_resource, redis_scheduler_source])
 del settings

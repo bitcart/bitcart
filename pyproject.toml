@@ -45,7 +45,7 @@ web = [
     "pyotp>=2.9.0",
     "python-multipart>=0.0.20",
     "python-ulid[pydantic]>=3.0.0",
-    "redis[hiredis]>=8.1.0",
+    "redis[hiredis]>=8.2.0",
     "scalar-fastapi>=1.4.0",
     "sentry-sdk[fastapi,sqlalchemy]>=2.72.0",
     # 2.1 is not yet supported by advanced-alchemy and opentelemetry-instrumentation-sqlalchemy
@@ -150,6 +150,8 @@ outbound-guard = "0 days"
 tronpy = "0 days"
 # remove when 7 days passed since 2026.10.23
 certifi = "0 days"
+# remove when 7 days passed since 8.2.0
+redis = "0 days"
 
 [tool.uv.audit]
 # ecdsa is not used in production, but we need to evaluate it's usage in electron-cash

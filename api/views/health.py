@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 from dishka import FromDishka
@@ -11,6 +12,8 @@ from api.redis import Redis
 from api.services.coins import CoinService
 
 router = APIRouter(route_class=DishkaRoute)
+
+REDIS_READINESS_TIMEOUT = 2
 
 
 @router.get("/live", response_model=dict)
@@ -29,7 +32,8 @@ async def ready(db: FromDishka[AsyncEngine], redis: FromDishka[Redis], coin_serv
             content={"status": "degraded", "detail": "database unreachable"},
         )
     try:
-        await redis.ping()
+        async with asyncio.timeout(REDIS_READINESS_TIMEOUT):
+            await redis.ping()
     except Exception:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
