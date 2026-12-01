@@ -309,7 +309,6 @@ class UserService(CRUDService[models.User]):
         await self.require_verified_email(user)
         if user.tfa_enabled:
             raise HTTPException(422, "Two-factor authentication is already enabled")
-        user.update(totp_key=pyotp.random_base32())
         return TOTPSetup(key=user.totp_key, url=user.totp_url)
 
     async def verify_totp(self, user: models.User, code: str) -> list[str]:

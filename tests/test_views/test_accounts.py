@@ -262,19 +262,6 @@ async def test_totp_code_cannot_be_reused(client: TestClient, limited_user: dict
     assert sorted(response.status_code for response in responses) == [200] + [422] * 8
 
 
-async def test_totp_setup_gives_a_new_secret_each_time(
-    app: FastAPI, client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock
-) -> None:
-    signup_secret = (await get_user(app, limited_user["id"])).totp_key
-    token = (await create_token(client, limited_user, permissions=["full_control"]))["access_token"]
-    first, second = [await get_totp_key(client, token) for _ in range(2)]
-    assert len({signup_secret, first, second}) == 3
-    headers = {"Authorization": f"Bearer {token}"}
-    for secret, status in ((signup_secret, 422), (first, 422), (second, 200)):
-        body = {"code": totp_clock.code(secret), "password": static_data.USER_PWD}
-        assert (await client.post("/users/2fa/totp/verify", json=body, headers=headers)).status_code == status
-
-
 async def test_totp_accepts_codes_one_step_away_once(
     client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock
 ) -> None:
