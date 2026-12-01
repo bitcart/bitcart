@@ -6,9 +6,11 @@ import typer
 from api.cli.container import app_container
 from api.services.crud.users import UserService
 
+app = typer.Typer()
 
+
+@app.command("reset-password", help="Set a new password and log the user out everywhere.")
 def reset_password(email: str) -> None:
-    """Set a new password, read from stdin, and log the user out everywhere."""
     password = (typer.prompt("New password", hide_input=True) if sys.stdin.isatty() else sys.stdin.readline()).strip()
     if not password:
         raise typer.BadParameter("Password must not be empty")
