@@ -1,3 +1,6 @@
+import shlex
+from typing import Any
+
 from api import constants, models
 from api.logging import get_exception_message, get_logger
 from api.redis import Redis
@@ -9,6 +12,10 @@ from api.services.settings import SettingService
 logger = get_logger(__name__)
 
 TFA_ALERT_KEY = "tfa_alert"
+
+
+def get_admin_reset_command(email: str) -> str:
+    return shlex.join(["./admin.sh", "reset-password", email])
 
 
 class SecurityAlertService:
@@ -28,7 +35,8 @@ class SecurityAlertService:
         await self._security_change(user, "Your password was changed", "The password of your account was changed.")
 
     async def superuser_reset_requested(self, user: models.User) -> None:
-        await self._email(user, "Password reset", "superuser_password_reset")
+        command = get_admin_reset_command(user.email)
+        await self._email(user, "Password reset", "superuser_password_reset", command=command)
 
     async def wrong_tfa_code(self, user: models.User) -> None:
         if await self.redis_pool.set(f"{TFA_ALERT_KEY}:{user.id}", 1, nx=True, ex=constants.TFA_ALERT_WINDOW):
@@ -53,12 +61,12 @@ class SecurityAlertService:
     async def _security_change(self, user: models.User, subject: str, change: str) -> None:
         await self._email(user, subject, "security_change", change=change)
 
-    async def _email(self, user: models.User, subject: str, template_name: str, change: str = "") -> None:
+    async def _email(self, user: models.User, subject: str, template_name: str, **context: Any) -> None:
         policy = await self.setting_service.get_setting(Policy)
         if not self.email_service.is_enabled(policy.email_settings):
             return
         try:
-            message = await self.template_service.render(template_name, email=user.email, change=change)
+            message = await self.template_service.render(template_name, email=user.email, **context)
             await self.email_service.for_server(policy).send(user.email, subject, message.text, html=message.is_html)
         except Exception as e:
             logger.warning(f"User {user.id}: failed to email a security alert: {get_exception_message(e)}")

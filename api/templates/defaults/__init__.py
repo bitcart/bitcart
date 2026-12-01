@@ -7,6 +7,7 @@ from api.services.crud.invoices import InvoiceService
 from api.services.crud.refunds import RefundService
 from api.services.crud.templates import TemplateService
 from api.services.management import ManagementService
+from api.services.security_alerts import get_admin_reset_command
 from api.templates import Template, TemplateAudience, TemplateScope
 from api.templates.context import TemplateContextGetter, TemplateTestData, sample_model, with_fields
 
@@ -80,6 +81,10 @@ async def account_alert_test_context(data: TemplateTestData[None]) -> dict[str, 
     return {"email": data.user.email}
 
 
+async def superuser_reset_test_context(data: TemplateTestData[None]) -> dict[str, Any]:
+    return {"email": data.user.email, "command": get_admin_reset_command(data.user.email)}
+
+
 async def security_change_test_context(data: TemplateTestData[None]) -> dict[str, Any]:
     return {"email": data.user.email, "change": "Two-factor authentication was turned on for your account."}
 
@@ -101,7 +106,7 @@ def default_templates() -> list[Template]:
         ("forgotpassword", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, email_code_test_context),
         ("verifyemail", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, email_code_test_context),
         ("security_change", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, security_change_test_context),
-        ("superuser_password_reset", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, account_alert_test_context),
+        ("superuser_password_reset", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, superuser_reset_test_context),
         ("wrong_tfa_code", TemplateScope.GLOBAL, TemplateAudience.EXTERNAL, account_alert_test_context),
         ("syncinfo", TemplateScope.GLOBAL, TemplateAudience.AUTHOR, syncinfo_test_context),
     ]

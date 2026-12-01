@@ -206,6 +206,8 @@ class UserService(CRUDService[models.User]):
             logger.warning(f"User {user.id}: failed to email the password reset link: {get_exception_message(e)}")
 
     async def send_verification_email(self, user: models.User, expire_time: int = constants.VERIFY_EMAIL_EXPIRATION) -> None:
+        if not user.is_enabled:
+            return
         await self.generic_email_code_flow(
             VERIFY_REDIS_KEY,
             "verifyemail",
@@ -307,6 +309,7 @@ class UserService(CRUDService[models.User]):
         await self.require_verified_email(user)
         if user.tfa_enabled:
             raise HTTPException(422, "Two-factor authentication is already enabled")
+        user.update(totp_key=pyotp.random_base32())
         return TOTPSetup(key=user.totp_key, url=user.totp_url)
 
     async def verify_totp(self, user: models.User, code: str) -> list[str]:

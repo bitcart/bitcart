@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
@@ -261,6 +262,19 @@ async def test_totp_code_cannot_be_reused(client: TestClient, limited_user: dict
     assert sorted(response.status_code for response in responses) == [200] + [422] * 8
 
 
+async def test_totp_setup_gives_a_new_secret_each_time(
+    app: FastAPI, client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock
+) -> None:
+    signup_secret = (await get_user(app, limited_user["id"])).totp_key
+    token = (await create_token(client, limited_user, permissions=["full_control"]))["access_token"]
+    first, second = [await get_totp_key(client, token) for _ in range(2)]
+    assert len({signup_secret, first, second}) == 3
+    headers = {"Authorization": f"Bearer {token}"}
+    for secret, status in ((signup_secret, 422), (first, 422), (second, 200)):
+        body = {"code": totp_clock.code(secret), "password": static_data.USER_PWD}
+        assert (await client.post("/users/2fa/totp/verify", json=body, headers=headers)).status_code == status
+
+
 async def test_totp_accepts_codes_one_step_away_once(
     client: TestClient, limited_user: dict[str, Any], totp_clock: TOTPClock
 ) -> None:
@@ -478,12 +492,15 @@ async def test_reset_code_dies_on_the_fifth_wrong_code(
 
 
 async def test_superuser_without_second_factor_cannot_reset_by_email(
-    client: TestClient, user: dict[str, Any], email_codes: list[str], sent_emails: AsyncMock
+    app: FastAPI, client: TestClient, user: dict[str, Any], email_codes: list[str], sent_emails: AsyncMock
 ) -> None:
-    assert (await client.post("/users/reset_password", json={"email": user["email"]})).json() is True
+    email = "o'brien`id`@bitcart.test"
+    await update_user(app, user["id"], email=email)
+    assert (await client.post("/users/reset_password", json={"email": email})).json() is True
     assert email_codes == []
-    assert sent_emails.call_args.args[1] == user["email"]
-    assert f"./admin.sh reset-password {user['email']}" in sent_emails.call_args.args[3]
+    assert sent_emails.call_args.args[1] == email
+    command = next(line for line in sent_emails.call_args.args[3].splitlines() if line.startswith("./admin.sh"))
+    assert shlex.split(command) == ["./admin.sh", "reset-password", email]
 
 
 async def test_superuser_reset_requests_are_limited_like_others(

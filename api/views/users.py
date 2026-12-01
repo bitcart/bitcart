@@ -99,7 +99,7 @@ async def send_verification_email(
     user = await user_service.get_or_none(None, email=data.email)
     if user and user.is_verified and auth_user:
         raise HTTPException(422, "User is already verified")
-    if not user or user.is_verified or not user.is_enabled:
+    if not user or user.is_verified:
         return True
     try:
         await user_service.send_verification_email(user)
