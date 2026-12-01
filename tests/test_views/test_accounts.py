@@ -509,9 +509,15 @@ async def test_reset_code_stops_working_when_the_user_becomes_superuser(
     assert (await finalize_reset(client, code)).status_code == 422
 
 
-async def test_reset_finalize_is_limited_per_ip(app: FastAPI, client: TestClient) -> None:
-    statuses = [(await finalize_reset(client, "missing")).status_code for _ in range(RESET_FINALIZE_MAX_ATTEMPTS + 1)]
-    assert statuses == [422] * RESET_FINALIZE_MAX_ATTEMPTS + [429]
+async def test_reset_code_checks_are_limited_per_ip(app: FastAPI, client: TestClient) -> None:
+    async def check(attempt: int) -> int:
+        if attempt % 2:
+            begin = {"code": "missing", "auth_host": AUTH_HOST}
+            return (await client.post("/users/reset_password/fido2/begin", json=begin)).status_code
+        return (await finalize_reset(client, "missing")).status_code
+
+    statuses = [await check(attempt) for attempt in range(RESET_FINALIZE_MAX_ATTEMPTS + 2)]
+    assert statuses == [422] * RESET_FINALIZE_MAX_ATTEMPTS + [429, 429]
     async with make_client(app) as other_client:
         assert (await finalize_reset(other_client, "missing")).status_code == 422
 

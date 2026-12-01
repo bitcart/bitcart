@@ -80,8 +80,11 @@ async def finalize_password_reset(request: Request, user_service: FromDishka[Use
     response_model=dict[str, Any],
     description="Start confirming a password reset with a security key",
 )
-async def begin_password_reset_fido2(user_service: FromDishka[UserService], data: ResetPasswordFIDO2Begin) -> Any:
-    return await user_service.begin_password_reset_fido2(data)
+async def begin_password_reset_fido2(
+    request: Request, user_service: FromDishka[UserService], data: ResetPasswordFIDO2Begin
+) -> Any:
+    client_ip = utils.routing.get_client_ip(request) or "unknown"
+    return await user_service.begin_password_reset_fido2(data, client_ip)
 
 
 @router.post("/verify")

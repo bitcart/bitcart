@@ -238,7 +238,15 @@ class UserService(CRUDService[models.User]):
             raise HTTPException(422, "Invalid code")
         return pending_key, user
 
-    async def begin_password_reset_fido2(self, data: ResetPasswordFIDO2Begin) -> dict[str, Any]:
+    async def check_reset_rate_limit(self, client_ip: str) -> None:
+        await self.check_rate_limit(
+            f"{RESET_REDIS_KEY}:rate:{client_ip}",
+            constants.RESET_FINALIZE_MAX_ATTEMPTS,
+            "Too many reset attempts. Please try again later.",
+        )
+
+    async def begin_password_reset_fido2(self, data: ResetPasswordFIDO2Begin, client_ip: str = "unknown") -> dict[str, Any]:
+        await self.check_reset_rate_limit(client_ip)
         _, user = await self.get_pending_reset(data.code)
         return await self.two_factor.begin_fido2(user, constants.FIDO2_RESET_KEY, data.auth_host)
 
@@ -259,11 +267,7 @@ class UserService(CRUDService[models.User]):
                 await self.two_factor.verify_code(user, data.totp_code)
 
     async def finalize_password_reset(self, code: str, data: ResetPasswordFinalize, client_ip: str = "unknown") -> bool:
-        await self.check_rate_limit(
-            f"{RESET_REDIS_KEY}:rate:{client_ip}",
-            constants.RESET_FINALIZE_MAX_ATTEMPTS,
-            "Too many reset attempts. Please try again later.",
-        )
+        await self.check_reset_rate_limit(client_ip)
         pending_key, user = await self.get_pending_reset(code)
         await self.verify_reset_second_factor(user, pending_key, data)
         await self.two_factor.consume(pending_key)
