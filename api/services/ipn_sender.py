@@ -1,6 +1,9 @@
 import traceback
 from typing import Any
 
+from aiohttp import ClientConnectorError
+from outbound_guard import OutboundDenied
+
 from api.logging import get_logger
 from api.services.outbound import OutboundService
 from api.services.plugin_registry import PluginRegistry
@@ -30,5 +33,8 @@ class IPNSender:
                     logger.info(f"{base_log_message}: error, redirects are not followed (HTTP {status_code})")
                 else:
                     logger.info(f"{base_log_message}: success")
-            except Exception:
-                logger.info(f"{base_log_message}: error\n{traceback.format_exc()}")
+            except Exception as e:
+                if isinstance(e, ClientConnectorError) and isinstance(e.os_error, OutboundDenied):
+                    logger.info(f"{base_log_message}: error, {e.os_error.strerror}")
+                else:
+                    logger.info(f"{base_log_message}: error\n{traceback.format_exc()}")
