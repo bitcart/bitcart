@@ -3,6 +3,7 @@ from typing import Any
 from pydantic import EmailStr
 
 from api.schemas.base import Schema
+from api.schemas.misc import Password
 from api.schemas.tokens import CreateDBToken
 
 
@@ -48,7 +49,7 @@ class EnableTOTP(VerifyTOTP):
 
 class ChangePassword(Schema):
     old_password: str
-    password: str
+    password: Password
     logout_all: bool = False
 
 
@@ -75,7 +76,7 @@ class ResetPasswordFIDO2Credential(LoginFIDOData):
 
 class ResetPasswordFinalize(Schema):
     code: str
-    password: str
+    password: Password
     logout_all: bool = True
     totp_code: str = ""
     fido2: ResetPasswordFIDO2Credential | None = None

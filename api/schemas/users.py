@@ -3,7 +3,7 @@ from typing import Any
 from pydantic import EmailStr
 
 from api.schemas.base import MetadataInput, MetadataOutput, Schema, TimestampedSchema
-from api.schemas.misc import InternalHosts
+from api.schemas.misc import InternalHosts, Password
 
 
 class UserPreferences(Schema):
@@ -18,12 +18,12 @@ class BaseUser(MetadataInput):
 
 
 class CreateUser(BaseUser):
-    password: str
+    password: Password
     captcha_code: str = ""
 
 
 class UpdateUser(BaseUser):
-    password: str
+    password: Password
     is_verified: bool
     is_enabled: bool
     allowed_internal_hosts: InternalHosts = []

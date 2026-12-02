@@ -12,7 +12,7 @@ LIMITED_USER_DATA = {
 }
 POLICY_USER = {
     "email": "policy@bitcart.test",
-    "password": "test",
+    "password": "test1234",
 }
 SCRIPT_SETTINGS = {
     "mode": "Manual",
