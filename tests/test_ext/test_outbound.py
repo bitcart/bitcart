@@ -424,9 +424,12 @@ async def test_ipn_does_not_follow_redirects(
     server, port = await start_server()
     sender = IPNSender(plugin_registry, outbound)
     await sender.send_invoice_ipn(Payable(f"http://127.0.0.1:{port}/ipn"), "paid")
-    assert "error" in logger.info.call_args.args[0]
+    denial = f"Connections to 127.0.0.1:{port} are not allowed: not a public address"
+    assert logger.info.call_args.args[0].endswith(f": error, {denial}")
     assert server.requests == []
     await set_allowed_hosts(client, token, ["127.0.0.1"])
+    await sender.send_invoice_ipn(Payable("http://127.0.0.1:1/ipn"), "paid")
+    assert "Traceback" in logger.info.call_args.args[0]
     await sender.send_invoice_ipn(Payable(f"http://127.0.0.1:{port}/ipn"), "paid")
     assert "success" in logger.info.call_args.args[0]
     server.redirect_to = f"http://127.0.0.1:{port}/final"
