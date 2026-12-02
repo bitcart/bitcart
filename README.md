@@ -4,6 +4,7 @@
 [![CI](https://github.com/bitcart/bitcart/actions/workflows/ci.yml/badge.svg)](https://github.com/bitcart/bitcart/actions/workflows/ci.yml)
 ![Codecov](https://img.shields.io/codecov/c/github/bitcart/bitcart?style=flat-square)
 [![Python versions](https://img.shields.io/pypi/pyversions/bitcart?style=flat-square)](https://docs.bitcart.ai)
+[![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
 
 Bitcart is a platform for merchants, users and developers which offers easy setup and use.
 
