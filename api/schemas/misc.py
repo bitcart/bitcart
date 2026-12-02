@@ -4,8 +4,9 @@ from typing import Annotated, Any
 
 from fastapi import HTTPException
 from outbound_guard import parse_destination
-from pydantic import AfterValidator, field_validator
+from pydantic import AfterValidator, Field, field_validator
 
+from api import constants
 from api.schemas.base import DecimalAsString, Schema
 from api.types import Money, StrEnum
 
@@ -29,6 +30,7 @@ def validate_internal_hosts(hosts: list[str]) -> list[str]:
 
 
 InternalHosts = Annotated[list[str], AfterValidator(validate_internal_hosts)]
+Password = Annotated[str, Field(min_length=constants.PASSWORD_MIN_LENGTH)]
 
 
 class CaptchaType(StrEnum):

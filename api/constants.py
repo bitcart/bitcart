@@ -20,6 +20,7 @@ ID_LENGTH = 26  # default length of IDs of all objects except for invoice
 PUBLIC_ID_LENGTH = 22  # The length of invoice and products ids; should be shorter than usual for better UX
 MAX_LIGHTNING_DESCRIPTION_BYTES = 639  # the most a BOLT11 description field can hold
 LIGHTNING_DESCRIPTION_RENDER_TIMEOUT = 1  # a customer is waiting for the invoice, a blank description is acceptable
+PASSWORD_MIN_LENGTH = 8  # shortest password that can be set, same as the admin panel requires
 RESET_TOKEN_BYTES = 32  # 256-bit tokens for URL-based reset flows
 RESET_REQUEST_MAX_ATTEMPTS = 5  # max reset emails per user per hour
 RESET_FINALIZE_MAX_ATTEMPTS = 10  # max finalize attempts per IP per hour

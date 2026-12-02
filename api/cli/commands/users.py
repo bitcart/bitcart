@@ -3,7 +3,7 @@ import sys
 
 import typer
 
-from api import models
+from api import constants, models
 from api.cli.container import app_container
 from api.services.crud.users import UserService
 
@@ -16,8 +16,8 @@ def reset_password(email: str) -> None:
     password = (
         typer.prompt("New password", hide_input=True, confirmation_prompt=True) if sys.stdin.isatty() else sys.stdin.readline()
     ).strip()
-    if not password:
-        raise typer.BadParameter("Password must not be empty")
+    if len(password) < constants.PASSWORD_MIN_LENGTH:
+        raise typer.BadParameter(f"Password must be at least {constants.PASSWORD_MIN_LENGTH} characters")
     asyncio.run(change_password(email, password))
     typer.echo(f"Password of {email} changed, all its tokens were deleted")
 

@@ -568,3 +568,24 @@ async def test_only_one_verification_code_works(
         (await client.post("/users/verify/finalize?add_token=true", json={"code": code})).status_code for code in email_codes
     ]
     assert statuses == [200, 422]
+
+
+async def test_passwords_need_at_least_8_characters(
+    client: TestClient, token: str, limited_user: dict[str, Any], email_codes: list[str]
+) -> None:
+    short = " 1234567 "
+    admin_headers = {"Authorization": f"Bearer {token}"}
+    user_token = (await create_token(client, limited_user, permissions=["full_control"]))["access_token"]
+    user_headers = {"Authorization": f"Bearer {user_token}"}
+    new_user = {"email": "short-password@example.com", "password": short}
+    assert (await client.post("/users", json=new_user, headers=admin_headers)).status_code == 422
+    resp = await client.patch(f"/users/{limited_user['id']}", json={"password": short}, headers=admin_headers)
+    assert resp.status_code == 422
+    body = {"old_password": static_data.USER_PWD, "password": short}
+    assert (await client.post("/users/password", json=body, headers=user_headers)).status_code == 422
+    reset_code = await request_reset(client, limited_user, email_codes)
+    assert (await finalize_reset(client, reset_code, password=short)).status_code == 422
+    assert await has_password(client, limited_user, static_data.USER_PWD)
+    body = {"old_password": static_data.USER_PWD, "password": "12345678"}
+    assert (await client.post("/users/password", json=body, headers=user_headers)).status_code == 200
+    assert await has_password(client, limited_user, "12345678")

@@ -41,7 +41,7 @@ async def test_reset_password_reads_stdin_and_logs_out(client: TestClient, user:
 
 async def test_reset_password_needs_a_known_user_and_a_password(client: TestClient, user: dict[str, Any]) -> None:
     for email, stdin, error in (
-        (user["email"], "\n", "Password must not be empty"),
+        (user["email"], " 1234567 \n", "Password must be at least 8 characters"),
         ("missing@example.com", "", "User missing@example.com not found"),
     ):
         result = await run_cli("reset-password", email, stdin=stdin)
