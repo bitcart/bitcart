@@ -11,7 +11,7 @@ from email.message import EmailMessage
 import aiosmtplib
 from email_validator import EmailNotValidError, validate_email
 from fastapi import HTTPException
-from outbound_guard import OutboundGuard
+from outbound_guard import OutboundDenied, OutboundGuard
 from starlette.concurrency import run_in_threadpool
 
 from api import models
@@ -47,6 +47,8 @@ class Mailer:
         try:
             async with self._smtp_session() as client:
                 await client.vrfy(self.settings.address)
+        except OutboundDenied:
+            return False
         except Exception:
             logger.debug(f"Checking ping error for {self._describe()}\n{traceback.format_exc()}")
             return False

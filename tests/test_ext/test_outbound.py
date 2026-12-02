@@ -476,15 +476,18 @@ def smtp_settings(host: str, port: int, auth_mode: str = "none") -> EmailSetting
     )
 
 
-async def test_smtp_connects_only_to_checked_addresses(smtp_server: FakeSMTPServer) -> None:
+async def test_smtp_connects_only_to_checked_addresses(smtp_server: FakeSMTPServer, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, "api.services.email")
     for host in ("127.0.0.1", "localhost", "127.1", "2130706433"):
         assert not await store_mailer(smtp_settings(host, smtp_server.port), []).check_ping()
     assert smtp_server.commands == []
+    assert "Traceback" not in caplog.text
     assert await store_mailer(smtp_settings("localhost", smtp_server.port), [f"localhost:{smtp_server.port}"]).check_ping()
     assert "VRFY" in smtp_server.commands
 
 
-async def test_smtp_keeps_the_hostname_for_tls() -> None:
+async def test_smtp_keeps_the_hostname_for_tls(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, "api.services.email")
     server_names: list[str | None] = []
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.sni_callback = lambda _, name, __: server_names.append(name)
@@ -493,6 +496,7 @@ async def test_smtp_keeps_the_hostname_for_tls() -> None:
     assert not await store_mailer(smtp_settings("localhost", port, "ssl/tls"), ["localhost"]).check_ping()
     server.close()
     assert server_names == ["localhost"]
+    assert "Traceback" in caplog.text
 
 
 async def test_email_notifications_go_to_the_owner_through_store_email(
