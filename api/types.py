@@ -1,5 +1,5 @@
 import time
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol, cast
@@ -105,10 +105,22 @@ class TaskDoneMiddleware(TaskiqMiddleware):
 # so a task left unacked by a dead worker is redelivered after idle_timeout
 class TasksBroker(BaseTasksBroker, RedisStreamBroker):
     def __init__(self, url: str, **kwargs: Any) -> None:
-        # acked entries stay in the stream, so it is capped. A group created after tasks were queued
-        # (e.g. redis was restarted) reads them from the start instead of skipping them
-        super().__init__(url, maxlen=10_000, consumer_id="0", **kwargs)
+        # A group created after tasks were queued (e.g. redis was restarted) reads them from the start
+        # instead of skipping them
+        super().__init__(url, consumer_id="0", **kwargs)
         self.add_middlewares(TaskDoneMiddleware())
+
+    # An entry is deleted once it is acked, so the stream only holds tasks that are waiting or running.
+    # Capping it by length instead would also drop tasks no worker has received yet.
+    # taskiq-redis passes id by keyword, so the name stays
+    def _ack_generator(self, id: str, queue_name: str) -> Callable[[], Awaitable[None]]:  # noqa: A002
+        async def ack() -> None:
+            async with Redis(connection_pool=self.connection_pool) as redis, redis.pipeline() as pipe:
+                pipe.xack(queue_name, self.consumer_group_name, id)
+                pipe.xdel(queue_name, id)
+                await pipe.execute()
+
+        return ack
 
     async def listen(self) -> AsyncGenerator[AckableMessage]:
         while True:

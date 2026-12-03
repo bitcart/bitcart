@@ -9,7 +9,7 @@ from redis.asyncio import Redis
 from api.schemas.tasks import AgentCallMessage, PluginTaskMessage
 from api.services.host_agent import CALL_TIMEOUT
 from api.settings import Settings
-from api.types import BaseTasksBroker, ClientTasksBroker, TasksBroker
+from api.types import TASK_DONE_KEY, BaseTasksBroker, ClientTasksBroker, TasksBroker
 from api.worker import start_broker_basic
 
 pytestmark = pytest.mark.anyio
@@ -62,6 +62,44 @@ async def test_task_queued_while_worker_is_down_runs_on_start(stream_broker: Tas
     async with running(stream_broker):
         await wait_drained(stream_broker)
     assert calls == ["wallet"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_finished_task_is_marked_and_leaves_the_stream(stream_broker: TasksBroker, fails: bool) -> None:
+    @stream_broker.task("send_notification")
+    async def send_notification(text: str) -> None:
+        if fails:
+            raise RuntimeError(text)
+
+    task = await send_notification.kiq("hello")
+    async with running(stream_broker):
+        await wait_drained(stream_broker)
+    async with Redis(connection_pool=stream_broker.connection_pool) as redis:
+        # only a task that succeeded is skipped if redelivered, a failed one runs again
+        assert await redis.exists(TASK_DONE_KEY.format(task.task_id)) == (not fails)
+        assert await redis.xlen(stream_broker.queue_name) == 0
+
+
+async def test_task_another_worker_is_running_stays_in_the_stream(stream_broker: TasksBroker) -> None:
+    calls: list[str] = []
+
+    @stream_broker.task("sync_wallet")
+    async def sync_wallet(wallet_id: str) -> None:
+        calls.append(wallet_id)
+
+    await sync_wallet.kiq("taken")
+    await stream_broker.startup()
+    async with Redis(connection_pool=stream_broker.connection_pool) as redis:
+        await redis.xreadgroup(stream_broker.consumer_group_name, "other-worker", {stream_broker.queue_name: ">"})
+        await sync_wallet.kiq("next")
+
+        async def next_done() -> bool:
+            return calls == ["next"] and await redis.xlen(stream_broker.queue_name) == 1
+
+        async with running(stream_broker):
+            await wait_until(next_done)
+        # the other worker can still ack it, or it is redelivered after idle_timeout
+        assert (await redis.xpending(stream_broker.queue_name, stream_broker.consumer_group_name))["pending"] == 1
 
 
 async def test_expired_agent_call_is_dropped(stream_broker: TasksBroker) -> None:
