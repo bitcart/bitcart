@@ -13,9 +13,10 @@ from sqlalchemy import update
 
 from api import constants, models, utils
 from api.db import AsyncSession
-from api.exceptions import EmailNotConfiguredError
+from api.exceptions import EmailNotConfiguredError, EmailSendError
 from api.ext.notifiers import all_notifers, get_safe_data
 from api.schemas.tasks import RetryNotificationMessage
+from api.services.email import Mailer
 from api.services.notification_manager import MAX_ATTEMPTS, RETRY_DELAYS, NotificationManager, NotifyResult
 from tests.helper import create_notification, create_store
 
@@ -119,6 +120,15 @@ async def test_unconfigured_email_is_not_retried(
     assert (result.sent, result.failed) == (0, 1)
     assert isinstance(result.errors[0].__cause__, EmailNotConfiguredError)
     schedule_by_time.assert_not_called()
+
+
+async def test_email_send_failures_are_retried(
+    app: FastAPI, client: TestClient, token: str, mocker: pytest_mock.MockerFixture, schedule_by_time: AsyncMock
+) -> None:
+    mocker.patch.object(Mailer, "send", side_effect=EmailSendError("SMTP is down"))
+    result = await notify(app, client, token, "E-Mail", {})
+    assert (result.sent, result.failed) == (0, 1)
+    assert schedule_by_time.call_args.args[2].attempt == 2
 
 
 async def test_retry_stops_once_delivered(

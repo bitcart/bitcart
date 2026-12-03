@@ -507,7 +507,12 @@ async def test_smtp_keeps_the_hostname_for_tls(caplog: pytest.LogCaptureFixture)
 
 
 async def test_email_notifications_go_to_the_owner_through_store_email(
-    app: FastAPI, client: TestClient, token: str, smtp_server: FakeSMTPServer, mocker: pytest_mock.MockerFixture
+    app: FastAPI,
+    client: TestClient,
+    token: str,
+    smtp_server: FakeSMTPServer,
+    mocker: pytest_mock.MockerFixture,
+    schedule_by_time: AsyncMock,
 ) -> None:
     me = (await client.get("/users/me", headers=auth(token))).json()
     notification = await create_notification(client, token, provider="E-Mail")
@@ -518,6 +523,7 @@ async def test_email_notifications_go_to_the_owner_through_store_email(
     send = mocker.spy(Mailer, "send")
     assert (await manager.notify(store["id"], "Text")).failed == 1
     assert smtp_server.commands == []
+    schedule_by_time.assert_not_called()
     await set_owner_hosts(client, token, me["id"], [f"localhost:{smtp_server.port}"])
     assert (await manager.notify(store["id"], "Text")).ok
     assert "DATA" in smtp_server.commands

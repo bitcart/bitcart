@@ -3793,6 +3793,27 @@ async def test_invoice_completes_when_buyer_email_fails(
     assert (await client.get(f"/invoices/{invoice['id']}")).json()["status"] == "complete"
 
 
+async def test_buyer_email_is_sent_when_the_notification_cannot_be_queued(
+    client: TestClient,
+    token: str,
+    store: dict[str, Any],
+    mocker: pytest_mock.MockerFixture,
+    app: FastAPI,
+    schedule_by_time: mock.AsyncMock,
+) -> None:
+    payment_processor = await app.state.dishka_container.get(PaymentProcessor)
+    product = await create_product(client, token, store_id=store["id"])
+    invoice = await create_invoice(client, token, store_id=store["id"], products=[product["id"]], buyer_email="b@test.com")
+    mocker.patch("api.services.email.EmailService.is_enabled", return_value=True)
+    send = mocker.patch("api.services.email.Mailer.send")
+    schedule_by_time.side_effect = RuntimeError("redis is down")
+    await payment_processor.new_payment_handler(
+        DummyInstance(), None, invoice["payments"][0]["lookup_field"], "complete", None
+    )
+    assert schedule_by_time.called
+    assert send.call_args.args[0] == "b@test.com"
+
+
 async def test_commit_failure_reaches_exception_handlers(
     client: TestClient, token: str, store: dict[str, Any], mocker: pytest_mock.MockerFixture
 ) -> None:

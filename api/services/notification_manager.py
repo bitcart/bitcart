@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import apprise
 from dishka import AsyncContainer, Scope
+from outbound_guard import OutboundDenied
 from sqlalchemy.orm import selectinload
 
 from api import constants, models, utils
@@ -225,4 +226,4 @@ class NotificationManager:
         except EmailNotConfiguredError as e:
             raise NotificationSendError(str(e), retryable=False) from e
         except EmailSendError as e:
-            raise NotificationSendError(str(e), retryable=True) from e
+            raise NotificationSendError(str(e), retryable=not isinstance(e.__cause__, OutboundDenied)) from e
