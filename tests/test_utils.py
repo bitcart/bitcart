@@ -290,7 +290,7 @@ async def check_modify_notify(
             headers={"Authorization": f"Bearer {token}"},
         )
     ).status_code == 200
-    assert (await notification_manager.notify(store, "Text")).ok is True
+    assert (await notification_manager.notify(store.id, "Text")).ok is True
     # run only if conversion works
     try:
         converted = convert(value)
@@ -301,7 +301,7 @@ async def check_modify_notify(
                 headers={"Authorization": f"Bearer {token}"},
             )
         ).status_code == 200
-        await notification_manager.notify(store, "Text")
+        await notification_manager.notify(store.id, "Text")
     except Exception:
         pass
 
@@ -331,7 +331,7 @@ async def test_send_notification(client: TestClient, token: str, mocker: pytest_
     assert resp2.status_code == 200
     assert resp2.json()["provider"] == "Pushover"
     assert resp2.json()["data"] == {}
-    result = await notification_manager.notify(store, "Text")
+    result = await notification_manager.notify(store.id, "Text")
     assert result.has_providers
     assert not result.ok
     base_data = {"user_key": "u" * 30, "token": "t" * 30}
@@ -342,7 +342,7 @@ async def test_send_notification(client: TestClient, token: str, mocker: pytest_
             headers={"Authorization": f"Bearer {token}"},
         )
     ).status_code == 200
-    assert (await notification_manager.notify(store, "Text")).ok is True
+    assert (await notification_manager.notify(store.id, "Text")).ok is True
     # Test that some primitive types are automatically converted
     await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "verify", "test", bool)
     await check_modify_notify(notification_manager, client, store, notification_id, token, base_data, "verify", "true", bool)

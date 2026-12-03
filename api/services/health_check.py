@@ -50,7 +50,7 @@ class HealthCheckService:
                 logger.warning(f"Configured health_check_store_id {store_id} not found, skipping notification")
                 return
             notification = await template_service.render_syncinfo(syncinfo_data, failed_daemons)
-            result = await notification_manager.notify(store, notification.text)
+            result = await notification_manager.notify(store.id, notification.text)
             if not result.has_providers:
                 logger.info("No notification providers configured for health check store, skipping notification")
             elif result.ok:

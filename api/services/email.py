@@ -15,7 +15,7 @@ from outbound_guard import OutboundDenied, OutboundGuard
 from starlette.concurrency import run_in_threadpool
 
 from api import models
-from api.exceptions import EmailSendError
+from api.exceptions import EmailNotConfiguredError, EmailSendError
 from api.logging import get_logger
 from api.schemas.misc import EmailSettings, SMTPAuthMode
 from api.schemas.policies import Policy
@@ -57,7 +57,7 @@ class Mailer:
 
     async def send(self, to: str, subject: str, body: str, html: bool = False) -> None:
         if not EmailService.is_enabled(self.settings):
-            raise EmailSendError("Email is not configured")
+            raise EmailNotConfiguredError("Email is not configured")
         try:
             message = EmailMessage()
             message["Subject"] = subject

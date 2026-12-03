@@ -9,7 +9,8 @@ FIXED_PARAMS = {"matrix": {"schema": "matrixs", "host": "matrix.org", "mode": "o
 HIDDEN_PARAMS = {"matrix": {"port", "path", *FIXED_PARAMS["matrix"]}}
 USELESS_PARAMS = ["rto", "cto", "overflow", "verify", "emojis", "image"]
 FILE_LOADING_PARAMS = ["template"]
-UNSAFE_PARAMS = ["redirect", *FILE_LOADING_PARAMS]
+RETRY_PARAMS = ["retry", "wait", "optional"]
+UNSAFE_PARAMS = ["redirect", *FILE_LOADING_PARAMS, *RETRY_PARAMS]
 ASSET = AppriseAsset(http_redirects=False)
 
 NotificationManager().enable_only(*ALLOWED_SCHEMAS)

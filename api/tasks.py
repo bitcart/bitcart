@@ -20,6 +20,7 @@ from api.schemas.tasks import (
     PluginTaskMessage,
     ProcessNewBackupPolicyMessage,
     RatesActionMessage,
+    RetryNotificationMessage,
     SendNotificationMessage,
     SendTemplateAlertMessage,
     SendVerificationEmailMessage,
@@ -27,7 +28,6 @@ from api.schemas.tasks import (
 )
 from api.services.backup_manager import BackupManager
 from api.services.coins import CoinService
-from api.services.crud.stores import StoreService
 from api.services.crud.users import UserService
 from api.services.crud.wallets import WalletService
 from api.services.exchange_rate import ExchangeRateService
@@ -137,15 +137,14 @@ async def sync_wallet(
 
 @broker.task("send_notification")
 @inject(patch_module=True)
-async def send_notification(
-    params: SendNotificationMessage,
-    notification_manager: FromDishka[NotificationManager],
-    store_service: FromDishka[StoreService],
-) -> None:
-    store = await store_service.get_or_none(params.store_id)
-    if not store:
-        return
-    await notification_manager.notify(store, params.text)
+async def send_notification(params: SendNotificationMessage, notification_manager: FromDishka[NotificationManager]) -> None:
+    await notification_manager.send_queued(params)
+
+
+@broker.task("retry_notification")
+@inject(patch_module=True)
+async def retry_notification(params: RetryNotificationMessage, notification_manager: FromDishka[NotificationManager]) -> None:
+    await notification_manager.retry(params)
 
 
 @broker.task("send_template_alert")

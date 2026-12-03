@@ -30,6 +30,18 @@ class EmailSendError(BitcartError):
     """Email is not configured or could not be delivered"""
 
 
+class EmailNotConfiguredError(EmailSendError):
+    """Email settings are missing, so nothing was sent"""
+
+
+class NotificationSendError(BitcartError):
+    """A notification provider could not deliver a notification"""
+
+    def __init__(self, message: str, *, retryable: bool) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
 class RateUnavailableError(ExchangeRateError):
     """No valid exchange rate for a currency pair"""
 

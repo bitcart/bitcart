@@ -11,7 +11,6 @@ from api.invoices import InvoiceStatus
 from api.logging import get_exception_details, get_exception_message, get_logger
 from api.schemas.payouts import CreatePayout
 from api.schemas.refunds import CreateRefund, RefundData, SubmitRefundData
-from api.schemas.tasks import SendNotificationMessage
 from api.services.crud import CRUDService
 from api.services.crud.invoices import InvoiceService
 from api.services.crud.payouts import PayoutService
@@ -19,9 +18,9 @@ from api.services.crud.repositories import RefundRepository, UserRepository
 from api.services.crud.stores import StoreService
 from api.services.crud.templates import TemplateService
 from api.services.email import EmailService
+from api.services.notification_manager import NotificationManager
 from api.services.plugin_registry import PluginRegistry
 from api.settings import Settings
-from api.types import TasksBroker
 
 logger = get_logger(__name__)
 
@@ -39,7 +38,7 @@ class RefundService(CRUDService[models.Refund]):
         payout_service: PayoutService,
         email_service: EmailService,
         user_repository: UserRepository,
-        broker: TasksBroker,
+        notification_manager: NotificationManager,
         plugin_registry: PluginRegistry,
         settings: Settings,
     ) -> None:
@@ -50,7 +49,7 @@ class RefundService(CRUDService[models.Refund]):
         self.payout_service = payout_service
         self.email_service = email_service
         self.user_repository = user_repository
-        self.broker = broker
+        self.notification_manager = notification_manager
         self.plugin_registry = plugin_registry
         self.settings = settings
 
@@ -116,10 +115,7 @@ class RefundService(CRUDService[models.Refund]):
         except RendererUnavailableError as e:
             logger.error(f"Refund {refund.id}: failed to render the store notification: {get_exception_details(e)}")
             return refund
-        await self.broker.publish(
-            "send_notification",
-            SendNotificationMessage(store_id=cast(str, invoice.store_id), text=notification.text),
-        )
+        await self.notification_manager.queue(cast(str, invoice.store_id), notification.text)
         return refund
 
     async def process_sent_payout(self, payout: models.Payout) -> None:

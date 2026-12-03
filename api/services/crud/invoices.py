@@ -754,7 +754,7 @@ class InvoiceService(CRUDService[models.Invoice]):
             store = invoice.store
             try:
                 notification = await self.template_service.render_notification(store, invoice)
-                await self.notification_manager.notify(store, notification.text)
+                await self.notification_manager.queue(store.id, notification.text)
                 if invoice.products and invoice.buyer_email and self.email_service.is_enabled(store.email_settings):
                     await self._email_buyer(invoice, store, invoice.buyer_email)
             except RendererUnavailableError as e:

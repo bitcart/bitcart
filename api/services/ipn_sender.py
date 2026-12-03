@@ -31,6 +31,8 @@ class IPNSender:
                     status_code = response.status
                 if 300 <= status_code < 400:
                     logger.info(f"{base_log_message}: error, redirects are not followed (HTTP {status_code})")
+                elif not 200 <= status_code < 300:
+                    logger.info(f"{base_log_message}: error (HTTP {status_code})")
                 else:
                     logger.info(f"{base_log_message}: success")
             except Exception as e:

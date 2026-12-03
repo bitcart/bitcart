@@ -3349,7 +3349,7 @@ async def test_refund_amount_rounded_down(client: TestClient, token: str, app: F
 
 
 async def test_refund_submit_rolls_back_when_the_notification_cannot_be_queued(
-    client: TestClient, token: str, app: FastAPI, mocker: pytest_mock.MockerFixture
+    client: TestClient, token: str, app: FastAPI, schedule_by_time: mock.AsyncMock
 ) -> None:
     payment_processor = await app.state.dishka_container.get(PaymentProcessor)
     invoice = await create_invoice(client, token)
@@ -3361,11 +3361,10 @@ async def test_refund_submit_rolls_back_when_the_notification_cannot_be_queued(
     refund = (await client.post(f"/invoices/{invoice['id']}/refunds", json=refund_data, headers=headers)).json()
     url = f"/invoices/refunds/{refund['id']}/submit"
     destination = {"destination": static_data.PAYOUT_DESTINATION}
-    broker = await app.state.dishka_container.get(TasksBroker)
-    publish = mocker.patch.object(broker, "publish", side_effect=RuntimeError("broker is down"))
+    schedule_by_time.side_effect = RuntimeError("broker is down")
     with pytest.raises(RuntimeError):
         await client.post(url, json=destination)
-    mocker.stop(publish)
+    schedule_by_time.side_effect = None
     assert (await client.get(f"/invoices/refunds/{refund['id']}")).json()["payout_id"] is None
     assert (await client.post(url, json=destination)).status_code == 200
 
