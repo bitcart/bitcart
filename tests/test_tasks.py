@@ -6,7 +6,8 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 import pytest
 from redis.asyncio import Redis
 
-from api.schemas.tasks import AgentCallMessage, PluginTaskMessage
+from api.schemas.policies import BackupsPolicy
+from api.schemas.tasks import AgentCallMessage, PluginTaskMessage, ProcessNewBackupPolicyMessage
 from api.services.host_agent import CALL_TIMEOUT
 from api.settings import Settings
 from api.types import TASK_DONE_KEY, BaseTasksBroker, ClientTasksBroker, TasksBroker
@@ -155,6 +156,28 @@ async def test_redelivery_after_crash(stream_broker: TasksBroker, completed: boo
         await send_notification.kiq("next")
         await wait_drained(stream_broker)
     assert calls.count("hello") == expected_calls
+
+
+async def test_redelivered_task_is_skipped_once_a_newer_one_was_published(stream_broker: TasksBroker) -> None:
+    applied: list[bool] = []
+
+    @stream_broker.task("process_new_backup_policy")
+    async def process_new_backup_policy(params: ProcessNewBackupPolicyMessage) -> None:
+        applied.append(params.new_policy.scheduled)
+
+    def change(scheduled: bool) -> ProcessNewBackupPolicyMessage:
+        return ProcessNewBackupPolicyMessage(old_policy=BackupsPolicy(), new_policy=BackupsPolicy(scheduled=scheduled))
+
+    await stream_broker.publish("process_new_backup_policy", change(True), latest_of="backup_policy")
+    await stream_broker.startup()
+    # a worker dies in the middle of the first change, and the second one runs after a restart
+    async with Redis(connection_pool=stream_broker.connection_pool) as redis:
+        await redis.xreadgroup(stream_broker.consumer_group_name, "dead-worker", {stream_broker.queue_name: ">"})
+    await stream_broker.publish("process_new_backup_policy", change(False), latest_of="backup_policy")
+    stream_broker.idle_timeout = 0
+    async with running(stream_broker):
+        await wait_drained(stream_broker)
+    assert applied == [False]
 
 
 async def test_client_tasks_reach_every_api_process(settings: Settings) -> None:

@@ -532,3 +532,11 @@ async def test_worker_errors_mean_agent_unavailable(
     reply = await host_agent._call_worker("status", {})
     assert reply == {"ok": False, "error": AgentError(AgentErrorCode.UNAVAILABLE, AGENT_UNAVAILABLE).to_dict()}
     assert broker.publish.await_args.kwargs == {"expires_in": CALL_TIMEOUT}
+
+
+async def test_backup_policy_update_supersedes_older_ones(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    backup_manager: BackupManager = await get_service(app, BackupManager)
+    broker = MagicMock(publish=AsyncMock())
+    monkeypatch.setattr(backup_manager, "broker", broker)
+    await backup_manager.set_backup_policies(BackupsPolicy(scheduled=True))
+    assert broker.publish.await_args.kwargs == {"latest_of": "backup_policy"}

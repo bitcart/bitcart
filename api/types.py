@@ -13,6 +13,7 @@ from taskiq import (
     AsyncBroker,
     AsyncTaskiqDecoratedTask,
     AsyncTaskiqTask,
+    BrokerMessage,
     TaskiqMessage,
     TaskiqMiddleware,
     TaskiqResult,
@@ -71,10 +72,16 @@ class BaseTasksBroker(AsyncBroker):
             raise ValueError(f"Task {task_name} not found")
         return task
 
-    async def publish(self, task_name: str, data: Schema, *, expires_in: float | None = None) -> AsyncTaskiqTask[Any]:
+    # latest_of names a group of tasks where only the newest one should run, e.g. one setting being
+    # changed several times. TasksBroker skips the older ones instead of letting them undo the newer one
+    async def publish(
+        self, task_name: str, data: Schema, *, expires_in: float | None = None, latest_of: str | None = None
+    ) -> AsyncTaskiqTask[Any]:
         kicker = self.get_task(task_name).kicker()
         if expires_in is not None:
             kicker = kicker.with_labels(deadline=time.time() + expires_in)
+        if latest_of is not None:
+            kicker = kicker.with_labels(latest_of=latest_of)
         return await kicker.kiq(data)
 
     async def schedule_by_time(self, task_name: str, time: datetime, *args: Any, **kwargs: Any) -> CreatedSchedule[Any]:
@@ -92,6 +99,8 @@ class BaseTasksBroker(AsyncBroker):
 
 TASK_DONE_KEY = "tasks:done:{}"
 TASK_DONE_TTL = 24 * 60 * 60
+TASK_LATEST_KEY = "tasks:latest:{}"
+MAX_QUEUED_TASKS = 10_000
 
 
 class TaskDoneMiddleware(TaskiqMiddleware):
@@ -105,13 +114,21 @@ class TaskDoneMiddleware(TaskiqMiddleware):
 # so a task left unacked by a dead worker is redelivered after idle_timeout
 class TasksBroker(BaseTasksBroker, RedisStreamBroker):
     def __init__(self, url: str, **kwargs: Any) -> None:
-        # A group created after tasks were queued (e.g. redis was restarted) reads them from the start
-        # instead of skipping them
-        super().__init__(url, consumer_id="0", **kwargs)
+        # Acked entries are deleted (see _ack_generator), so the cap only counts tasks that are waiting
+        # or running. It keeps a flood of tasks while the worker is down from filling the redis the API
+        # shares; past it the oldest waiting tasks are dropped. A group created after tasks were queued
+        # (e.g. redis was restarted) reads them from the start instead of skipping them
+        super().__init__(url, maxlen=MAX_QUEUED_TASKS, consumer_id="0", **kwargs)
         self.add_middlewares(TaskDoneMiddleware())
 
+    async def kick(self, message: BrokerMessage) -> None:
+        # recorded before the task is queued, so a worker never gets it before it counts as the latest
+        if (latest_of := message.labels.get("latest_of")) is not None:
+            async with Redis(connection_pool=self.connection_pool) as redis:
+                await redis.set(TASK_LATEST_KEY.format(latest_of), message.task_id)
+        await super().kick(message)
+
     # An entry is deleted once it is acked, so the stream only holds tasks that are waiting or running.
-    # Capping it by length instead would also drop tasks no worker has received yet.
     # taskiq-redis passes id by keyword, so the name stays
     def _ack_generator(self, id: str, queue_name: str) -> Callable[[], Awaitable[None]]:  # noqa: A002
         async def ack() -> None:
@@ -150,6 +167,11 @@ class TasksBroker(BaseTasksBroker, RedisStreamBroker):
             if await redis.exists(TASK_DONE_KEY.format(message.task_id)):
                 logger.info(f"Skipping task {message.task_name} {message.task_id}: it has already completed")
                 return True
+            if (latest_of := message.labels.get("latest_of")) is not None:
+                latest = cast(bytes | None, await redis.get(TASK_LATEST_KEY.format(latest_of)))
+                if latest is not None and latest.decode() != message.task_id:
+                    logger.info(f"Skipping task {message.task_name} {message.task_id}: a newer one was published")
+                    return True
         return False
 
     async def mark_done(self, task_id: str) -> None:
