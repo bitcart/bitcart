@@ -122,11 +122,16 @@ class TasksBroker(BaseTasksBroker, RedisStreamBroker):
         self.add_middlewares(TaskDoneMiddleware())
 
     async def kick(self, message: BrokerMessage) -> None:
-        # recorded before the task is queued, so a worker never gets it before it counts as the latest
-        if (latest_of := message.labels.get("latest_of")) is not None:
-            async with Redis(connection_pool=self.connection_pool) as redis:
-                await redis.set(TASK_LATEST_KEY.format(latest_of), message.task_id)
-        await super().kick(message)
+        if (latest_of := message.labels.get("latest_of")) is None:
+            await super().kick(message)
+            return
+        # the task and the marker that makes it the latest are written in one transaction, so neither
+        # a worker sees the task before the marker nor the marker points to a task that was never queued
+        queue_name = message.labels.get("queue_name") or self.queue_name
+        async with Redis(connection_pool=self.connection_pool) as redis, redis.pipeline() as pipe:
+            pipe.xadd(queue_name, {b"data": message.message}, maxlen=self.maxlen, approximate=self.approximate)
+            pipe.set(TASK_LATEST_KEY.format(latest_of), message.task_id)
+            await pipe.execute()
 
     # An entry is deleted once it is acked, so the stream only holds tasks that are waiting or running.
     # taskiq-redis passes id by keyword, so the name stays

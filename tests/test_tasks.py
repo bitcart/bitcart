@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
 import pytest
 from redis.asyncio import Redis
+from taskiq.exceptions import SendTaskError
 
 from api.schemas.policies import BackupsPolicy
 from api.schemas.tasks import AgentCallMessage, PluginTaskMessage, ProcessNewBackupPolicyMessage
@@ -158,26 +159,51 @@ async def test_redelivery_after_crash(stream_broker: TasksBroker, completed: boo
     assert calls.count("hello") == expected_calls
 
 
-async def test_redelivered_task_is_skipped_once_a_newer_one_was_published(stream_broker: TasksBroker) -> None:
+def policy_changes(broker: TasksBroker) -> tuple[list[bool], Callable[[bool], Awaitable[object]]]:
     applied: list[bool] = []
+    latest_of = f"test_{uuid.uuid4().hex}"  # the tests share one redis and run in parallel
 
-    @stream_broker.task("process_new_backup_policy")
+    @broker.task("process_new_backup_policy")
     async def process_new_backup_policy(params: ProcessNewBackupPolicyMessage) -> None:
         applied.append(params.new_policy.scheduled)
 
-    def change(scheduled: bool) -> ProcessNewBackupPolicyMessage:
-        return ProcessNewBackupPolicyMessage(old_policy=BackupsPolicy(), new_policy=BackupsPolicy(scheduled=scheduled))
+    async def publish(scheduled: bool) -> object:
+        policy = ProcessNewBackupPolicyMessage(old_policy=BackupsPolicy(), new_policy=BackupsPolicy(scheduled=scheduled))
+        return await broker.publish("process_new_backup_policy", policy, latest_of=latest_of)
 
-    await stream_broker.publish("process_new_backup_policy", change(True), latest_of="backup_policy")
+    return applied, publish
+
+
+async def test_redelivered_task_is_skipped_once_a_newer_one_was_published(stream_broker: TasksBroker) -> None:
+    applied, publish = policy_changes(stream_broker)
+    await publish(True)
     await stream_broker.startup()
     # a worker dies in the middle of the first change, and the second one runs after a restart
     async with Redis(connection_pool=stream_broker.connection_pool) as redis:
         await redis.xreadgroup(stream_broker.consumer_group_name, "dead-worker", {stream_broker.queue_name: ">"})
-    await stream_broker.publish("process_new_backup_policy", change(False), latest_of="backup_policy")
+    await publish(False)
     stream_broker.idle_timeout = 0
     async with running(stream_broker):
         await wait_drained(stream_broker)
     assert applied == [False]
+
+
+async def test_failed_publish_does_not_replace_the_latest_task(
+    stream_broker: TasksBroker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    applied, publish = policy_changes(stream_broker)
+
+    def lost_connection(*args: object, **kwargs: object) -> None:
+        raise ConnectionError
+
+    await publish(True)
+    with monkeypatch.context() as patch:
+        patch.setattr(Redis, "xadd", lost_connection)
+        with pytest.raises(SendTaskError):
+            await publish(False)
+    async with running(stream_broker):
+        await wait_drained(stream_broker)
+    assert applied == [True]
 
 
 async def test_client_tasks_reach_every_api_process(settings: Settings) -> None:
