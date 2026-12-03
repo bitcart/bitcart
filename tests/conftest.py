@@ -32,6 +32,7 @@ from api.services.exchange_rate import ExchangeRateService
 from api.services.outbound import OutboundService
 from api.services.plugin_registry import PluginRegistry
 from api.settings import Settings
+from api.types import TasksBroker
 from tests.helper import make_client
 
 pytest_plugins = ["tests.fixtures.pytest.data", "tests.fixtures.pytest.agent", "tests.fixtures.pytest.coingecko"]
@@ -304,6 +305,11 @@ def exchange_rates_cryptos(
     cryptos = marker.kwargs.get("cryptos") if marker else None
     if cryptos is not None:
         mocker.patch.object(coin_service, "_cryptos", cryptos)
+
+
+@pytest.fixture(autouse=True)
+def schedule_by_time(mocker: pytest_mock.MockerFixture) -> AsyncMock:
+    return mocker.patch.object(TasksBroker, "schedule_by_time", AsyncMock())
 
 
 class TOTPClock:

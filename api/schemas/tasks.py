@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 from api.schemas.base import Schema
@@ -26,6 +27,15 @@ class SyncWalletMessage(Schema):
 class SendNotificationMessage(Schema):
     store_id: str
     text: str
+    created_at: datetime
+
+
+class RetryNotificationMessage(Schema):
+    store_id: str
+    notification_id: str
+    text: str
+    created_at: datetime
+    attempt: int
 
 
 class SendTemplateAlertMessage(Schema):

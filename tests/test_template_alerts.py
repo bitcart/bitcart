@@ -61,8 +61,8 @@ async def test_store_alert_emails_the_owner_without_providers(
     )
     assert resp.status_code == 200
     await alerts.send(store["id"], "broken")
-    notified_store, notified_text = alerts.notification_manager.notify.call_args.args  # type: ignore[attr-defined]
-    assert notified_store.id == store["id"]
+    notified_store_id, notified_text = alerts.notification_manager.notify.call_args.args  # type: ignore[attr-defined]
+    assert notified_store_id == store["id"]
     assert notified_text == "broken"
     [(mailer, recipient, subject, body)] = sent_emails()
     assert mailer.settings.address == "store@example.com"

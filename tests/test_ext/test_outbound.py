@@ -78,6 +78,7 @@ class FakeServer:
         self.redirect_to = ""
         self.app = web.Application()
         self.app.router.add_route("*", "/redirect", self.redirect)
+        self.app.router.add_route("*", "/error", self.error)
         self.app.router.add_route("*", "/{path:.*}", self.ok)
 
     async def ok(self, request: web.Request) -> web.Response:
@@ -87,6 +88,10 @@ class FakeServer:
     async def redirect(self, request: web.Request) -> web.Response:
         self.requests.append(f"{request.method} {request.path}")
         raise web.HTTPTemporaryRedirect(self.redirect_to)
+
+    async def error(self, request: web.Request) -> web.Response:
+        self.requests.append(f"{request.method} {request.path}")
+        return web.Response(status=500)
 
 
 type ServerFactory = Callable[[], Awaitable[tuple[FakeServer, int]]]
@@ -435,7 +440,9 @@ async def test_ipn_does_not_follow_redirects(
     server.redirect_to = f"http://127.0.0.1:{port}/final"
     await sender.send_invoice_ipn(Payable(f"http://127.0.0.1:{port}/redirect"), "paid")
     assert "redirects are not followed" in logger.info.call_args.args[0]
-    assert server.requests == ["POST /ipn", "POST /redirect"]
+    await sender.send_invoice_ipn(Payable(f"http://127.0.0.1:{port}/error"), "paid")
+    assert logger.info.call_args.args[0].endswith(": error (HTTP 500)")
+    assert server.requests == ["POST /ipn", "POST /redirect", "POST /error"]
 
 
 class FakeSMTPServer:
@@ -500,7 +507,12 @@ async def test_smtp_keeps_the_hostname_for_tls(caplog: pytest.LogCaptureFixture)
 
 
 async def test_email_notifications_go_to_the_owner_through_store_email(
-    app: FastAPI, client: TestClient, token: str, smtp_server: FakeSMTPServer, mocker: pytest_mock.MockerFixture
+    app: FastAPI,
+    client: TestClient,
+    token: str,
+    smtp_server: FakeSMTPServer,
+    mocker: pytest_mock.MockerFixture,
+    schedule_by_time: AsyncMock,
 ) -> None:
     me = (await client.get("/users/me", headers=auth(token))).json()
     notification = await create_notification(client, token, provider="E-Mail")
@@ -509,9 +521,10 @@ async def test_email_notifications_go_to_the_owner_through_store_email(
     store = await create_store(client, token, {"email_settings": email_settings, "notifications": [notification["id"]]})
     manager = await app.state.dishka_container.get(NotificationManager)
     send = mocker.spy(Mailer, "send")
-    assert (await manager.notify(models.Store(id=store["id"]), "Text")).failed == 1
+    assert (await manager.notify(store["id"], "Text")).failed == 1
     assert smtp_server.commands == []
+    schedule_by_time.assert_not_called()
     await set_owner_hosts(client, token, me["id"], [f"localhost:{smtp_server.port}"])
-    assert (await manager.notify(models.Store(id=store["id"]), "Text")).ok
+    assert (await manager.notify(store["id"], "Text")).ok
     assert "DATA" in smtp_server.commands
     assert send.call_args.args[1:] == (me["email"], f"Notification from {store['name']}", "Text")

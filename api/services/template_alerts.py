@@ -44,7 +44,7 @@ class TemplateAlertService:
 
     async def _notify_providers(self, store: models.Store, text: str) -> bool:
         try:
-            return (await self.notification_manager.notify(store, text)).sent > 0
+            return (await self.notification_manager.notify(store.id, text)).sent > 0
         except Exception as e:
             logger.error(f"Store {store.id}: failed to send a template alert: {get_exception_message(e)}")
             return False
