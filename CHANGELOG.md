@@ -2,6 +2,105 @@
 
 ## Latest changes
 
+## 0.11.2.0
+
+This release makes many changes to the account model of Bitcart to make it more secure in all cases and better protect merchants.
+Originally, the threat model of Bitcart did not assume that other merchants on your instance could be hostile. Now it is mostly accounted for, and all important security fixes were applied.
+
+If you run a Bitcart instance with public registration, update ASAP. For other users there is still a lot of extra protection from outside actors, but nothing too critical.
+
+### IMPORTANT: Requests to internal hosts
+
+Bitcart no longer sends requests to local and private network addresses unless they are allowed. It applies to IPNs, store emails, plugin downloads and other requests to addresses set by users.
+
+If you send IPNs to services in your local or docker network, add them to the new `allowed_internal_hosts` server policy (names or IPs, optionally with a port).
+Superusers can also allow internal hosts per user, those apply to the user's store email settings and lightning peers. Lightning peers are now checked before opening channels.
+
+IPN redirects are no longer followed.
+
+### IMPORTANT: Notification providers
+
+Only Telegram, Discord, Slack, Pushover, Simplepush, Matrix and E-Mail notification providers are kept. Notifications using other providers are no longer sent and are shown as errors, switch them to one of the providers above.
+The shorter list of notification providers allows us to better control the security surface. This is a short-term solution, if a notification provider you were using was removed, let us know.
+
+- New E-Mail provider sends notifications to the store owner's email, using store email settings
+- Matrix notifications are sent via matrix.org only
+- Failed notifications are now retried in background, for up to 30 minutes
+
+### IMPORTANT: Redis configuration
+
+If you run Bitcart manually, check your config: `REDIS_HOST`, `REDIS_PORT` and `REDIS_DB` settings are replaced by a single `REDIS_URL`, e.g. `redis://127.0.0.1:6379/0`. Unix sockets are supported: `unix:///run/redis/redis.sock?db=0`
+
+Docker deployments are updated automatically. Redis there now runs without network, over a unix socket.
+
+### Passkeys
+
+Security keys are no longer limited to hardware keys. Passkeys stored by your device or password manager work too, for example Apple's iCloud Keychain on a Mac, iPhone or iPad, Google Password Manager, or [KeePassXC](https://keepassxc.org) with its browser extension.
+
+We highly recommend everyone to use them instead of an authenticator app. A security key only works on the site it was registered on, so it can't be phished. See [account security](https://docs.bitcart.ai/guides/account-security) for more details.
+
+### Account security
+
+- Limit wrong 2FA codes, users get an email after several wrong codes
+- Password reset now asks for 2FA if it is enabled
+- Superusers without 2FA can't reset password by email anymore, the email contains a command to run on the server instead
+- Emails when password is changed, 2FA is turned on or off, and security keys are added or removed
+- 2FA setup requires a verified email, 2FA changes are confirmed with password in admin panel
+- Better TOTP clock drift handling
+- Minimum password length of 8 characters is now enforced in the API too
+- Captcha action and site key are checked. If captcha provider is down, requests needing a captcha return 503
+
+### Admin CLI
+
+New command-line interface for admin commands, run with `python3 -m api.cli`. In docker deployments, reset any user's password with:
+
+```bash
+./admin.sh reset-password <email>
+```
+
+It also logs the user out everywhere. `update.sh` now updates plugins via the CLI too.
+
+### Running behind a reverse proxy
+
+There are now two documented ways to put Bitcart behind your own reverse proxy:
+
+- TLS forwarding (recommended), `./setup.sh --preset proxied`: your proxy passes encrypted traffic through, and Bitcart handles SSL certificates itself
+- TLS termination, `./setup.sh --preset proxied-tls-termination`: your proxy decrypts traffic and holds the certificates. Use it when your proxy needs to read requests, e.g. to run a WAF
+
+`proxied-tls-termination` replaces the `proxied-legacy` preset. If you used it, run `./setup.sh --preset proxied-tls-termination` once.
+It trusts `X-Forwarded-For` and `X-Forwarded-Proto` headers from `172.16.0.0/12`, the default docker range, via the new `docker` trusted IPs preset. If your proxy runs elsewhere, add its address range to `REVERSEPROXY_TRUSTED_IPS`.
+
+Nginx no longer adds its internal port to redirects in proxied mode.
+
+See [custom reverse proxy](https://docs.bitcart.ai/proxying-bitcart/custom-reverse-proxy) for full setup, including ready Caddy configs for both modes.
+
+### Daemons
+
+- TRX and ETH-based: massively reduced number of requests on startup, better switching between multiple RPCs, slow TRX nodes no longer delay requests
+- ETH-based: CCIP-read is turned off
+- BTC, LTC, GRS: new `FEE_POLICY` setting (e.g. `BTC_FEE_POLICY`) to change the default fee policy, e.g. `eta:2`, `mempool:1000000` or `feerate:1000`
+- BCH: cashtokens metadata is cached and works when BCMR indexer is down
+- Better readiness checks
+
+### Plugin developers
+
+- New `admin_alerts` slot in admin panel layout
+- More abilities for custom policy editors in admin panel
+- Plugins can use the `lightning_description` template when creating payment methods
+
+### Other changes
+
+- Payouts which were broadcast are never marked as failed anymore
+- Plugins auto-update picks the version matching your license key, licenses info is refreshed on plugins page
+- Fix empty fiatlist query not returning the full currencies list
+- Fix wallet creation form keeping data of the previous wallet in admin panel
+- Better icons for some chains in the checkout
+- Less verbose IPN logs, log the slowest payment method during invoice creation
+- Upgrade Electrum, Electron Cash, electrum-ltc and electrum-grs
+- Docker: host agent restores backups only from the backups directory
+- Docker: upgrade tor to 0.4.9.17 and cloudflared to 2026.11.2
+- Dependency updates
+
 ## 0.11.1.0
 
 ### New template renderer
