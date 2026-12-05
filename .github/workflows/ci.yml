@@ -85,7 +85,7 @@ jobs:
       python-versions: '["3.12", "3.13", "3.14", "3.15"]'
       install-daemon: true
       install-dependencies: |
-        uv sync --frozen --compile-bytecode --no-dev --group web --group otel --group test --group btc
+        uv sync --frozen --compile-bytecode --no-dev --group web --group otel --group test --group btc --group eth
       background: BTC_EXPERIMENTAL_NOSYNC=true just testnet
       tests: just test -n 4 --pytest-durations=-1
       redis: true
