@@ -1045,7 +1045,7 @@ dev = [
     { name = "starlette", specifier = ">=1.0.0" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "taskiq", specifier = ">=0.11.18" },
-    { name = "taskiq-redis", specifier = ">=1.1.0" },
+    { name = "taskiq-redis", specifier = ">=1.1.2" },
     { name = "tronpy", specifier = ">=0.6.2" },
     { name = "trontxsize", specifier = ">=1.2.0" },
     { name = "typer", specifier = ">=0.29.2" },
@@ -1171,7 +1171,7 @@ web = [
     { name = "starlette", specifier = ">=1.0.0" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "taskiq", specifier = ">=0.11.18" },
-    { name = "taskiq-redis", specifier = ">=1.1.0" },
+    { name = "taskiq-redis", specifier = ">=1.1.2" },
     { name = "typer", specifier = ">=0.29.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
 ]

@@ -53,7 +53,7 @@ web = [
     "starlette>=1.0.0",
     "structlog>=24.4.0",
     "taskiq>=0.11.18",
-    "taskiq-redis>=1.1.0",
+    "taskiq-redis>=1.1.2",
     "typer>=0.29.2",
     "uvicorn[standard]>=0.34.0",
 ]
