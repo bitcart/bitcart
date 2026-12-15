@@ -294,16 +294,16 @@ async def check_modify_notify(
     # run only if conversion works
     try:
         converted = convert(value)
-        assert (
-            await client.patch(
-                f"/notifications/{notification_id}",
-                json={"data": {**base_data, key: converted}},
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        ).status_code == 200
-        await notification_manager.notify(store.id, "Text")
-    except Exception:
-        pass
+    except (ValueError, TypeError):
+        return
+    assert (
+        await client.patch(
+            f"/notifications/{notification_id}",
+            json={"data": {**base_data, key: converted}},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    ).status_code == 200
+    await notification_manager.notify(store.id, "Text")
 
 
 @pytest.mark.anyio
