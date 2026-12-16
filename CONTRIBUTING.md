@@ -100,7 +100,7 @@ First, fork the Bitcart repository you want to contribute to so that you can mak
 git clone https://github.com/<<<your-github-account>>>/bitcart.git
 ```
 
-Occassionally you will want to merge changes in the upstream repository (the official code repo) with your fork.
+Occasionally you will want to merge changes in the upstream repository (the official code repo) with your fork.
 
 ```
 cd bitcart
