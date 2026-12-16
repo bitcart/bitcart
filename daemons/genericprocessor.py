@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 NO_HISTORY_MESSAGE = "We don't access transaction history to remain lightweight"
 WRITE_DOWN_SEED_MESSAGE = "Please keep your seed in a safe place; if you lose it, you will not be able to restore your wallet."
 ONE_ADDRESS_MESSAGE = "We only support one address per wallet because of current blockchain specifics"
-GET_PROOF_MESSAGE = "Currrent blockchain doesn't support get_proof correctly for now"
+GET_PROOF_MESSAGE = "Current blockchain doesn't support get_proof correctly for now"
 NO_MASTER_KEYS_MESSAGE = "As we use only one address per wallet, address keys are used, but not the xprv/xpub"
 
 

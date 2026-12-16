@@ -210,7 +210,7 @@ class BaseDaemon:
         """
 
     async def on_shutdown(self, app):
-        """Gracefuly release created objects here
+        """Gracefully release created objects here
 
         Args:
             app (web.Application): aiohttp app instance
