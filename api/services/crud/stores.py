@@ -50,7 +50,7 @@ class StoreService(CRUDService[models.Store]):
         if user and user.is_superuser:
             count = await self.repository.count()
             # First store created by superuser is the one shown on store POS
-            # Substract one because current one is already created
+            # Subtract one because current one is already created
             if count - 1 == 0:
                 await self.plugin_registry.run_hook("first_store", store)
                 await self.setting_service.set_setting(GlobalStorePolicy(pos_id=store.id))
