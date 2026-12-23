@@ -13,6 +13,7 @@ from api.services.coins import CoinService
 
 router = APIRouter(route_class=DishkaRoute)
 
+DB_READINESS_TIMEOUT = 2
 REDIS_READINESS_TIMEOUT = 2
 
 
@@ -24,7 +25,7 @@ async def live() -> Any:
 @router.get("/ready", response_model=dict)
 async def ready(db: FromDishka[AsyncEngine], redis: FromDishka[Redis], coin_service: FromDishka[CoinService]) -> Any:
     try:
-        async with db.connect() as connection:
+        async with asyncio.timeout(DB_READINESS_TIMEOUT), db.connect() as connection:
             (await connection.execute(text("SELECT 1"))).scalar_one()
     except Exception:
         return JSONResponse(

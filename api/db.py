@@ -28,6 +28,7 @@ def create_async_engine_core(
         connect_args={"server_settings": {"application_name": application_name}} if application_name else {},
         pool_size=pool_size,
         pool_recycle=pool_recycle,
+        pool_pre_ping=True,
     )
 
 

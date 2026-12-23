@@ -23,8 +23,10 @@ from ulid import ULID
 
 from api import utils
 from api.constants import STR_TO_BOOL_MAPPING, TFA_RECOVERY_ALPHABET
-from api.logging import Logger, get_exception_message, log_errors
+from api.logging import Logger, get_exception_message, get_logger, log_errors
 from api.schemas.base import Schema
+
+logger = get_logger(__name__)
 
 
 def get_object_name(obj: object) -> str:
@@ -133,13 +135,14 @@ async def run_universal(func: Callable[..., Any], *args: Any, **kwargs: Any) -> 
     return result
 
 
-async def run_repeated(func: Callable[..., Any], interval: int, initial_delay: int | None = None) -> None:  # pragma: no cover
+async def run_repeated(func: Callable[..., Any], interval: int, initial_delay: int | None = None) -> None:
     if initial_delay is None:
         initial_delay = interval
     first_iter = True
     while True:
         await asyncio.sleep(initial_delay if first_iter else interval)
-        await run_universal(func)
+        with log_errors(logger):
+            await run_universal(func)
         first_iter = False
 
 

@@ -25,6 +25,7 @@ from redis import ConnectionError as RedisConnectionError
 from redis.observability.attributes import DB_CLIENT_CONNECTION_STATE, ConnectionState
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection
 from starlette.status import WS_1008_POLICY_VIOLATION, WS_1012_SERVICE_RESTART
 from taskiq.exceptions import TaskiqResultTimeoutError
 
@@ -2797,6 +2798,18 @@ async def test_health_does_not_wait_for_redis(app: FastAPI, client: TestClient, 
     resp = await client.get("/health/ready")
     assert resp.status_code == 503
     assert resp.json() == {"status": "degraded", "detail": "redis unreachable"}
+
+
+async def test_health_ready_does_not_wait_for_database(client: TestClient, mocker: pytest_mock.MockerFixture) -> None:
+    async def hang(*_: Any) -> None:
+        await asyncio.sleep(5)
+
+    mocker.patch("api.views.health.DB_READINESS_TIMEOUT", 0.01)
+    mocker.patch.object(AsyncConnection, "execute", hang)
+    async with asyncio.timeout(2):
+        resp = await client.get("/health/ready")
+    assert resp.status_code == 503
+    assert resp.json() == {"status": "degraded", "detail": "database unreachable"}
 
 
 async def test_health_ready_daemon_timeout(
