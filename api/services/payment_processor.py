@@ -344,10 +344,11 @@ class PaymentProcessor:
     async def manage_invoice_expiration(self) -> None:
         with suppress_instrumentation():
             while True:
-                async with self.container(scope=Scope.REQUEST) as container:
-                    invoice_repository = await container.get(InvoiceRepository)
-                    now = utils.time.now()
-                    with log_errors(logger):
+                # closing the container commits the session, which also fails if the connection was lost
+                with log_errors(logger):
+                    async with self.container(scope=Scope.REQUEST) as container:
+                        invoice_repository = await container.get(InvoiceRepository)
+                        now = utils.time.now()
                         result = await invoice_repository.get_invoices_for_expiry(now)
                         async for invoice in result:
                             with log_errors(logger):
